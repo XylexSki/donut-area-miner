@@ -11,6 +11,7 @@ import java.util.List;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.core.BlockPos;
 import net.minecraft.gizmos.GizmoStyle;
 import net.minecraft.gizmos.Gizmos;
 import net.minecraft.world.phys.AABB;
@@ -18,6 +19,8 @@ import net.minecraft.world.phys.Vec3;
 
 /** Status text and world outlines. */
 public final class Overlay {
+	private static final int ROUTE_COLOR = 0xFFFF3B3B;
+
 	private Overlay() {
 	}
 
@@ -57,6 +60,12 @@ public final class Overlay {
 		}
 		if (miner.target() != null) {
 			Gizmos.cuboid(new AABB(miner.target().pos()).inflate(0.01), GizmoStyle.strokeAndFill(color, 2, color & 0x40FFFFFF));
+		}
+		if (miner.running() && miner.route() != null) {
+			List<BlockPos> corners = miner.route().corners();
+			for (int i = 1; i < corners.size(); i++) {
+				Gizmos.line(Vec3.atBottomCenterOf(corners.get(i - 1)).add(0, 0.1, 0), Vec3.atBottomCenterOf(corners.get(i)).add(0, 0.1, 0), ROUTE_COLOR, 3).setAlwaysOnTop();
+			}
 		}
 		Vec3 last = mc.player.position().add(0, 0.1, 0);
 		for (Step step : miner.walker().remaining()) {

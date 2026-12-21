@@ -6,6 +6,7 @@ import dev.areaminer.world.Area;
 import dev.areaminer.world.Cell;
 import dev.areaminer.world.Grid;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedList;
@@ -48,17 +49,24 @@ public final class PathSearch {
 	private final List<BlockPos> exposed = new ArrayList<>();
 	private final PriorityQueue<Node> queue = new PriorityQueue<>((a, b) -> Double.compare(a.cost, b.cost));
 	private final Map<BlockPos, Double> best = new HashMap<>();
+	private final BlockPos destination;
 	private Node goal;
 	private Target target;
 
-	/** @param within the part of the selector's area to search */
+	/** @param within the part of the selector's area to search for blocks */
 	public PathSearch(TargetSelector selector, Area within, BlockPos start, Rules rules) {
+		this(selector, within, start, rules, null);
+	}
+
+	/** @param destination the exact spot to walk to, or null for any spot from which a block can be mined */
+	public PathSearch(TargetSelector selector, Area within, BlockPos start, Rules rules, BlockPos destination) {
 		this.grid = selector.grid();
 		this.within = within;
 		this.walkable = within.inflate(MARGIN);
 		this.selector = selector;
 		this.rules = rules;
-		this.scan = BlockPos.betweenClosed(within.min(), within.max()).iterator();
+		this.destination = destination;
+		this.scan = destination != null ? Collections.emptyIterator() : BlockPos.betweenClosed(within.min(), within.max()).iterator();
 		add(new Node(start.immutable(), null, null, 0));
 	}
 
@@ -74,13 +82,13 @@ public final class PathSearch {
 				return State.RUNNING;
 			}
 		}
-		while (goal == null && !exposed.isEmpty() && !queue.isEmpty()) {
+		while (goal == null && (destination != null || !exposed.isEmpty()) && !queue.isEmpty()) {
 			Node node = queue.poll();
 			if (node.cost > best.get(node.pos)) {
 				continue;
 			}
-			target = targetFrom(node.pos);
-			if (target != null) {
+			target = destination == null ? targetFrom(node.pos) : null;
+			if (target != null || node.pos.equals(destination)) {
 				goal = node;
 			} else {
 				expand(node);
@@ -128,7 +136,7 @@ public final class PathSearch {
 		double near = selector.reach() + 1;
 		for (BlockPos pos : exposed) {
 			if (pos.distToCenterSqr(eye) < near * near) {
-				return selector.select(eye, feet, Direction.NORTH);
+				return selector.select(eye, feet, Direction.NORTH, within);
 			}
 		}
 		return null;

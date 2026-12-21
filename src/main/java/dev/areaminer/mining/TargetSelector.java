@@ -16,14 +16,17 @@ import net.minecraft.world.phys.Vec3;
 /** Picks the next block to hit from where the player stands. */
 public record TargetSelector(Grid grid, Area area, double reach, ToolMode mode, Plane plane, Priority priority) {
 
-	/** @return the best safe, visible block in reach, or null */
-	public Target select(Vec3 eye, BlockPos feet, Direction facing) {
+	/**
+	 * @param within the part of the area to pick from
+	 * @return the best safe, visible block in reach, or null
+	 */
+	public Target select(Vec3 eye, BlockPos feet, Direction facing, Area within) {
 		List<BlockPos> front = MiningPattern.forward(grid, feet, facing, Mth.ceil(reach));
 		Target best = null;
 		double bestScore = Double.MAX_VALUE;
 		int r = Mth.ceil(reach);
 		for (BlockPos cursor : BlockPos.betweenClosed(BlockPos.containing(eye).offset(-r, -r, -r), BlockPos.containing(eye).offset(r, r, r))) {
-			if (!area.contains(cursor) || grid.at(cursor) != Cell.MINE) {
+			if (!within.contains(cursor) || grid.at(cursor) != Cell.MINE) {
 				continue;
 			}
 			Target target = look(eye, cursor.immutable(), facing);

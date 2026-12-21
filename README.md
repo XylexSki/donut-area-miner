@@ -1,12 +1,12 @@
 # Auto Area Miner
 
-A client-side Fabric mod for Minecraft 1.21.11. It mines the area you select with a 3x3 tool, walks through caves inside that area, and gives control back the moment you touch a key or the mouse.
+A client-side Fabric mod for Minecraft 1.21.11. It mines the area you select with a 3x3 tool, lane by lane and layer by layer, walks through caves inside that area, and gives control back the moment you touch a key or the mouse.
 
 **Check the server's rules first.** Many servers ban automated mining. This mod does nothing to hide itself, and "Humanized camera" is only for looks.
 
 ## Download
 
-[Download auto-area-miner-1.1.0.zip](https://github.com/XylexSki/donut-area-miner/raw/main/download/auto-area-miner-1.1.0.zip). Unzip it and put the `.jar` in your `mods` folder together with [Fabric API](https://modrinth.com/mod/fabric-api) for 1.21.11, on Fabric Loader 0.19.0 or newer.
+[Download auto-area-miner-1.2.0.zip](https://github.com/XylexSki/donut-area-miner/raw/main/download/auto-area-miner-1.2.0.zip). Unzip it and put the `.jar` in your `mods` folder together with [Fabric API](https://modrinth.com/mod/fabric-api) for 1.21.11, on Fabric Loader 0.19.0 or newer.
 
 ## Build and run
 
@@ -16,7 +16,7 @@ You need JDK 21. Nothing else has to be installed.
 ./gradlew build
 ```
 
-The mod is `build/libs/auto-area-miner-1.1.0.jar`.
+The mod is `build/libs/auto-area-miner-1.2.0.jar`.
 
 To try it in a development client:
 
@@ -51,6 +51,24 @@ The two blocks are opposite corners of the box, and both are part of it. If you 
 - While you hold the wooden axe it does not break blocks, strip logs or open chests, and these clicks are not sent to the server. Hitting mobs and every other item work as usual.
 - If the server runs WorldEdit with the same axe, this mod takes those clicks. Use `//pos1` and `//pos2` there.
 
+### Mining pattern
+
+With `Mining pattern` on **Lanes** (default) the mod mines like this, from the top layer down:
+
+1. It starts at the corner nearest to you and goes up the first lane, in the direction you look.
+2. It turns one block before the edge, crosses to the next lane and comes back down. Lanes are two blocks apart, so a 3x3 tool clears the full width.
+3. At the end of a layer it opens the next one: place a block at the edge, break that same block, walk down, break another block.
+4. The next layer runs the same way, starting where the last one ended.
+
+- A layer is up to 3 blocks high, the height of the 3x3.
+- Step 3 needs a `Support` block in your inventory and a 3x3 tool. Without them the mod digs straight down at the edge.
+- To enter the first layer from above, stand on top of the area. If its side is open, the mod walks in from there.
+- If a lane is blocked or runs into a part of the world that is not loaded yet, the mod walks around or skips that part. What the lanes leave behind is mined nearest first before the next layer.
+- An area only 1 block high, or `Auto move` off, always uses the nearest block.
+- The rest of the lane is drawn in red while mining.
+
+Choose **Nearest** for the old behaviour: always the closest block.
+
 ## How it works
 
 Every tick does one thing, in this order: safety checks, item moves, shop, home, mining, sealing fluids, walking. Mining, walking and placing press your normal controls, so vanilla code sends every action. The mod never edits the world or builds block packets itself.
@@ -62,7 +80,7 @@ Every tick does one thing, in this order: safety checks, item moves, shop, home,
 | `config` | All settings, validation, saving |
 | `world` | Selection, simplified view of nearby blocks |
 | `mining` | 3x3 shape and target choice |
-| `nav` | Path search and walking |
+| `nav` | Lanes, path search and walking |
 | `camera` | Turning |
 | `action` | Wooden axe clicks, keys, block placing, item moves |
 | `command` | Shop, home, prices, webhook |
@@ -73,7 +91,7 @@ Every tick does one thing, in this order: safety checks, item moves, shop, home,
 LICENSE
 README.md
 build.gradle
-download/auto-area-miner-1.1.0.zip
+download/auto-area-miner-1.2.0.zip
 gradle.properties
 gradle/wrapper/gradle-wrapper.jar
 gradle/wrapper/gradle-wrapper.properties
@@ -105,6 +123,7 @@ src/main/java/dev/areaminer/gui/Row.java
 src/main/java/dev/areaminer/mining/MiningPattern.java
 src/main/java/dev/areaminer/mining/Target.java
 src/main/java/dev/areaminer/mining/TargetSelector.java
+src/main/java/dev/areaminer/nav/LaneRoute.java
 src/main/java/dev/areaminer/nav/PathSearch.java
 src/main/java/dev/areaminer/nav/Walker.java
 src/main/java/dev/areaminer/world/Area.java
@@ -116,6 +135,7 @@ src/main/resources/assets/autoareaminer/lang/en_us.json
 src/main/resources/fabric.mod.json
 src/test/java/dev/areaminer/CameraMotionTest.java
 src/test/java/dev/areaminer/ConfigTest.java
+src/test/java/dev/areaminer/LaneRouteTest.java
 src/test/java/dev/areaminer/MiningTest.java
 src/test/java/dev/areaminer/PathSearchTest.java
 src/test/java/dev/areaminer/RulesTest.java
@@ -163,7 +183,8 @@ An offer is matched by item type only, so read the enchantments yourself before 
 | Tool mode | 3x3 tool | 3x3 tool, Single block | 3x3 tool: break one block and let the server or item clear the other eight. Single block: break every block one by one. |
 | 3x3 plane | Block face | Block face, Look direction | What the 3x3 lines up with: the block face you hit, or the direction you look. Change it if the wrong layer breaks. |
 | 3x3 update wait | 4 | 0 to 20 | Ticks to wait after a break so the server can remove the other blocks before the next target is picked. Raise it on high ping. |
-| Target priority | Nearest | Nearest, Top down, Least turning | Which block comes next once the 3x3 in front of you is clear. |
+| Mining pattern | Lanes | Lanes, Nearest | Lanes: up one lane and down the next, layer by layer from the top. Nearest: always the closest block. Lanes needs Auto move and an area at least 2 high. |
+| Target priority | Nearest | Nearest, Top down, Least turning | Which block comes next once the 3x3 in front of you is clear. With lanes this only applies to blocks the lanes left behind. |
 | Show area | on | on, off | Outline the selected area while you hold the wooden axe or mine, plus the current target and the walking path. |
 | Debug | off | on, off | Show extra details on screen and write state changes to the game log. |
 

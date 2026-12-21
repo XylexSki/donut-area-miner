@@ -7,7 +7,10 @@ import dev.areaminer.action.SelectionWand;
 import dev.areaminer.config.Config;
 import dev.areaminer.gui.ClickGui;
 import dev.areaminer.world.Area;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.function.Predicate;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
@@ -42,6 +45,8 @@ public final class InGameTest implements FabricClientGameTest {
 			scenario("startNeedsASelection", this::startNeedsASelection);
 			scenario("minesWholeAreaWith3x3Tool", () -> minesWholeArea(true));
 			scenario("minesWholeAreaBlockByBlock", () -> minesWholeArea(false));
+			scenario("minesInLanesLayerByLayer", () -> minesInLanes(true));
+			scenario("minesInLanesWithoutBlocks", () -> minesInLanes(false));
 			scenario("bigSelections", this::bigSelections);
 			scenario("worksAtTheSlowestCameraSpeed", this::worksAtTheSlowestCameraSpeed);
 			scenario("playerInputPausesMining", this::playerInputPausesMining);
@@ -325,6 +330,70 @@ public final class InGameTest implements FabricClientGameTest {
 		check(miner.status().equals("Area finished"), miner.status());
 	}
 
+	/** An 8 x 7 platform, two layers high, started on top of its first corner. */
+	private void minesInLanes(boolean withBlocks) {
+		command("fill -4 " + Y + " -3 3 " + (Y + 5) + " 3 deepslate");
+		command("tp @a -3.5 " + (Y + 6) + " -2.5 0 0");
+		give("netherite_pickaxe[enchantments={efficiency:5}]", withBlocks ? "deepslate 32" : "stick");
+		select(-4, Y, -3, 3, Y + 5, 3);
+		context.waitTicks(10);
+		List<String> steps = new ArrayList<>();
+		List<BlockPos> top = new ArrayList<>();
+		List<BlockPos> bottom = new ArrayList<>();
+		start();
+		Predicate<Minecraft> stopped = mc -> {
+			if (steps.isEmpty() || !steps.getLast().equals(miner.status())) {
+				steps.add(miner.status());
+			}
+			BlockPos feet = mc.player.blockPosition();
+			// Columns and rows as in the drawing, both from 1
+			BlockPos cell = new BlockPos(feet.getX() + 5, 0, feet.getZ() + 4);
+			check(cell.getX() >= 1 && cell.getX() <= 8 && cell.getZ() >= 1 && cell.getZ() <= 7, "walked off the edge at " + feet.toShortString());
+			List<BlockPos> walked = feet.getY() == Y + 3 ? top : bottom;
+			if ((feet.getY() == Y + 3 || feet.getY() == Y) && (walked.isEmpty() || !walked.getLast().equals(cell))) {
+				walked.add(cell);
+			}
+			return !miner.running();
+		};
+		try {
+			context.waitFor(mc -> stopped.test(mc) || top.size() == 9, 60 * 20);
+			context.takeScreenshot("lanes" + (withBlocks ? "" : "-without-blocks"));
+			context.waitFor(stopped, 90 * 20);
+		} finally {
+			System.out.println("Steps " + steps + "\nTop " + top + "\nBottom " + bottom);
+		}
+		unhurt();
+		followsTheDrawing(top, false);
+		followsTheDrawing(bottom, true);
+		List<String> change = withBlocks ? List.of("Placing a block", "Breaking the placed block", "Walking to the next layer", "Breaking another block")
+				: List.of("Opening the next layer", "Walking to the next layer", "Breaking another block");
+		int first = Collections.indexOfSubList(steps, change);
+		int second = Collections.lastIndexOfSubList(steps, change);
+		check(first >= 0 && second > first, "each layer starts with " + change);
+		check(steps.stream().filter(change.getFirst()::equals).count() == 2, "nothing else is placed or opened");
+		check(count(Blocks.DEEPSLATE, 5, Y, Y + 6) == 0, "blocks left, " + miner.status());
+		check(miner.status().equals("Area finished"), miner.status());
+	}
+
+	/** Up column 1 to row 6, across, down column 3 to row 2, and so on to column 7. The next layer goes back the same way. */
+	private static void followsTheDrawing(List<BlockPos> walked, boolean backwards) {
+		List<BlockPos> drawn = new ArrayList<>();
+		for (int column = 1; column <= 7; column += 2) {
+			for (int i = 0; i < 5; i++) {
+				drawn.add(new BlockPos(column, 0, column % 4 == 1 ? 2 + i : 6 - i));
+			}
+			drawn.add(new BlockPos(column + 1, 0, column % 4 == 1 ? 6 : 2));
+		}
+		drawn.removeLast();
+		if (backwards) {
+			Collections.reverse(drawn);
+		}
+		// Both ends reach the edge row, and the last blocks are within reach before the lane ends.
+		List<BlockPos> lanes = walked.stream().filter(p -> p.getZ() != 1).toList();
+		int length = drawn.size() - 3;
+		check(lanes.size() >= length && lanes.subList(0, length).equals(drawn.subList(0, length)), "left the drawn route: " + walked);
+	}
+
 	private void bigSelections() {
 		command("fill 13 " + Y + " 0 13 " + (Y + 1) + " 0 deepslate");
 		command("tp @a -12.5 " + Y + " 0.5 90 0");
@@ -502,6 +571,7 @@ public final class InGameTest implements FabricClientGameTest {
 		context.waitFor(mc -> FakeServer.COMMANDS.contains("home 3"));
 		command("tp @a 0.5 " + Y + " 0.5");
 		context.waitFor(mc -> miner.status().equals("Mining"));
-		check(FakeServer.COMMANDS.size() == 3, "returns once: " + FakeServer.COMMANDS);
+		check(FakeServer.COMMANDS.equals(List.of("delhome 3", "sethome", "home 3", "delhome 3", "sethome")),
+				"returns once, then saves a new checkpoint: " + FakeServer.COMMANDS);
 	}
 }

@@ -63,7 +63,7 @@ class MiningTest {
 
 	@Test
 	void areaToolHitsTheCentreBlock() {
-		Target target = selector(tunnel(), ToolMode.AREA_3X3).select(EYE, FEET, Direction.SOUTH);
+		Target target = selector(tunnel(), ToolMode.AREA_3X3).select(EYE, FEET, Direction.SOUTH, AREA);
 		assertEquals(new BlockPos(0, 1, 3), target.pos());
 		assertEquals(Direction.NORTH, target.face());
 	}
@@ -72,7 +72,7 @@ class MiningTest {
 	void singleToolWorksThroughAllNineBlocks() {
 		TestGrid grid = tunnel();
 		for (int i = 0; i < 9; i++) {
-			Target target = selector(grid, ToolMode.SINGLE).select(EYE, FEET, Direction.SOUTH);
+			Target target = selector(grid, ToolMode.SINGLE).select(EYE, FEET, Direction.SOUTH, AREA);
 			assertEquals(3, target.pos().getZ(), "step " + i);
 			assertTrue(Math.abs(target.pos().getX()) <= 1);
 			grid.set(target.pos().getX(), target.pos().getY(), target.pos().getZ(), Cell.OPEN);
@@ -85,7 +85,7 @@ class MiningTest {
 		TargetSelector selector = selector(tunnel(), ToolMode.SINGLE);
 		assertNull(selector.look(EYE, new BlockPos(0, 1, 4), Direction.SOUTH), "behind another block");
 		TestGrid far = new TestGrid(Cell.OPEN).set(0, 1, 5, Cell.MINE);
-		assertNull(selector(far, ToolMode.SINGLE).select(EYE, FEET, Direction.SOUTH), "out of reach");
+		assertNull(selector(far, ToolMode.SINGLE).select(EYE, FEET, Direction.SOUTH, AREA), "out of reach");
 	}
 
 	/** From the exact middle of a block, the line to a diagonal block runs along a corner and may hit the wrong one. */
@@ -101,7 +101,7 @@ class MiningTest {
 	@Test
 	void blocksOutsideTheAreaAreIgnored() {
 		TestGrid grid = new TestGrid(Cell.OPEN).set(0, 3, 2, Cell.MINE);
-		assertNull(selector(grid, ToolMode.SINGLE).select(EYE, FEET, Direction.SOUTH));
+		assertNull(selector(grid, ToolMode.SINGLE).select(EYE, FEET, Direction.SOUTH, AREA));
 	}
 
 	@Test
@@ -120,11 +120,11 @@ class MiningTest {
 		Area deep = Area.between(FEET.offset(-5, -3, -5), FEET.offset(5, 2, 5));
 		TestGrid grid = new TestGrid(Cell.OPEN).set(0, -1, 0, Cell.MINE);
 		TargetSelector selector = new TargetSelector(grid, deep, 4.4, ToolMode.SINGLE, Plane.FACE, Priority.NEAREST);
-		assertNull(selector.select(EYE, FEET, Direction.DOWN));
+		assertNull(selector.select(EYE, FEET, Direction.DOWN, deep));
 		grid.set(0, -2, 0, Cell.SOLID);
-		assertNotNull(selector.select(EYE, FEET, Direction.DOWN));
+		assertNotNull(selector.select(EYE, FEET, Direction.DOWN, deep));
 		grid.set(0, -2, 0, Cell.LAVA);
-		assertNull(selector.select(EYE, FEET, Direction.DOWN));
+		assertNull(selector.select(EYE, FEET, Direction.DOWN, deep));
 	}
 
 	@Test

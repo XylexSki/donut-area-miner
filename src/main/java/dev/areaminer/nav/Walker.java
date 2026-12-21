@@ -19,6 +19,8 @@ public final class Walker {
 	public enum Result { WALKING, ARRIVED, BLOCKED }
 
 	private static final int STUCK_TICKS = 40;
+	/** How far the current speed carries during a one-block fall, as a number of ticks at that speed. */
+	private static final int SLIDE_TICKS = 6;
 
 	private final CameraController camera;
 	private final Placer placer;
@@ -26,6 +28,8 @@ public final class Walker {
 	private int index;
 	private double closest;
 	private int stuck;
+	/** True from the edge of a drop until the player has landed. */
+	private boolean dropping;
 
 	public Walker(CameraController camera, Placer placer) {
 		this.camera = camera;
@@ -82,11 +86,17 @@ public final class Walker {
 		} else if (++stuck > STUCK_TICKS) {
 			return Result.BLOCKED;
 		}
+		dropping = feet.getY() > pos.getY() || dropping && !player.onGround();
 		float yaw = (float) (Mth.atan2(delta.z, delta.x) * Mth.RAD_TO_DEG) - 90;
+		boolean facing = Math.abs(Mth.wrapDegrees(yaw - player.getYRot())) < 25;
+		if (dropping && distance < 0.8 && (facing || !player.onGround())) {
+			land(mc, player, delta);
+			return Result.WALKING;
+		}
 		if (distance > 0.05) {
 			camera.aim(player, yaw, 20);
 		}
-		if (Math.abs(Mth.wrapDegrees(yaw - player.getYRot())) < 25) {
+		if (facing) {
 			Keys.hold(mc.options.keyUp);
 			if (pos.getY() > feet.getY() && distance < 1.4) {
 				Keys.hold(mc.options.keyJump);
@@ -98,6 +108,22 @@ public final class Walker {
 			Keys.hold(mc.options.keyShift);
 		}
 		return Result.WALKING;
+	}
+
+	/** Air hardly slows the player, so take the edge slowly and brake, or they fly past the landing block. Keeps the view still. */
+	private static void land(Minecraft mc, LocalPlayer player, Vec3 delta) {
+		Vec3 ahead = Vec3.directionFromRotation(0, player.getYRot());
+		double left = delta.dot(ahead);
+		double speed = player.getDeltaMovement().dot(ahead);
+		if (player.onGround()) {
+			if (speed < 0.05) {
+				Keys.hold(mc.options.keyUp);
+			}
+		} else if (speed * SLIDE_TICKS > left) {
+			Keys.hold(mc.options.keyDown);
+		} else if (left > 0.1) {
+			Keys.hold(mc.options.keyUp);
+		}
 	}
 
 	/** The block the player's feet are in, tolerant of blocks that are slightly lower than a full cube. */
@@ -118,5 +144,6 @@ public final class Walker {
 	private void resetProgress() {
 		closest = Double.MAX_VALUE;
 		stuck = 0;
+		dropping = false;
 	}
 }

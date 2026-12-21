@@ -2,6 +2,7 @@ package dev.areaminer.world;
 
 import java.util.Locale;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 
 /** Inclusive block box. */
 public record Area(BlockPos min, BlockPos max) {
@@ -16,7 +17,16 @@ public record Area(BlockPos min, BlockPos max) {
 
 	/** The part of this box within {@code range} blocks of {@code pos}. */
 	public Area near(BlockPos pos, int range) {
-		return new Area(BlockPos.max(min, pos.offset(-range, -range, -range)), BlockPos.min(max, pos.offset(range, range, range)));
+		return clip(new Area(pos, pos).inflate(range));
+	}
+
+	/** The part inside both boxes. Holds no blocks when they do not touch. */
+	public Area clip(Area other) {
+		return new Area(BlockPos.max(min, other.min), BlockPos.min(max, other.max));
+	}
+
+	public int size(Direction.Axis axis) {
+		return max.get(axis) - min.get(axis) + 1;
 	}
 
 	public boolean contains(BlockPos p) {
