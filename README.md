@@ -1,12 +1,12 @@
 # Auto Area Miner
 
-A client-side Fabric mod for Minecraft 1.21.11. It mines an area around you with a 3x3 tool, walks through caves inside that area, and gives control back the moment you touch a key or the mouse.
+A client-side Fabric mod for Minecraft 1.21.11. It mines the area you select with a 3x3 tool, walks through caves inside that area, and gives control back the moment you touch a key or the mouse.
 
 **Check the server's rules first.** Many servers ban automated mining. This mod does nothing to hide itself, and "Humanized camera" is only for looks.
 
 ## Download
 
-[Download auto-area-miner-1.0.0.zip](https://github.com/XylexSki/donut-area-miner/raw/main/download/auto-area-miner-1.0.0.zip). Unzip it and put the `.jar` in your `mods` folder together with [Fabric API](https://modrinth.com/mod/fabric-api) for 1.21.11, on Fabric Loader 0.19.0 or newer.
+[Download auto-area-miner-1.1.0.zip](https://github.com/XylexSki/donut-area-miner/raw/main/download/auto-area-miner-1.1.0.zip). Unzip it and put the `.jar` in your `mods` folder together with [Fabric API](https://modrinth.com/mod/fabric-api) for 1.21.11, on Fabric Loader 0.19.0 or newer.
 
 ## Build and run
 
@@ -16,7 +16,7 @@ You need JDK 21. Nothing else has to be installed.
 ./gradlew build
 ```
 
-The mod is `build/libs/auto-area-miner-1.0.0.jar`.
+The mod is `build/libs/auto-area-miner-1.1.0.jar`.
 
 To try it in a development client:
 
@@ -26,13 +26,30 @@ To try it in a development client:
 
 ## Use
 
-1. Hold your mining tool.
-2. Press **K** to start or stop. The area is centred on where you stand.
-3. Press **Right Shift** for the settings.
+1. Select an area (see below).
+2. Stand within 5 blocks of it and hold your mining tool.
+3. Press **K** to start or stop.
+4. Press **Right Shift** for the settings.
 
 Both keys can be changed in the settings menu or in Controls. Settings are saved in `config/auto-area-miner.json`.
 
 In the menu: click a name to change it, click a number to type it, drag the sliders, scroll to see more, click a panel title to fold it. By keyboard: Tab moves, Enter opens or toggles, left and right adjust, Shift with left and right moves the lower end of a range.
+
+### Select an area
+
+Hold a **wooden axe** in your main hand, as with WorldEdit:
+
+- **Left-click** a block to set position 1.
+- **Right-click** a block to set position 2.
+
+The two blocks are opposite corners of the box, and both are part of it. If you click a floor block, that floor layer is mined too. Chat shows each position and the final size, and the box is outlined while you hold the axe.
+
+- Click again to move a corner. Stop mining first.
+- Both corners must be in the same world. Setting one in another world clears the old selection.
+- The selection is only in your own game. It is forgotten when you leave or switch servers.
+- Up to 4,000,000 blocks can be mined at once.
+- While you hold the wooden axe it does not break blocks, strip logs or open chests, and these clicks are not sent to the server. Hitting mobs and every other item work as usual.
+- If the server runs WorldEdit with the same axe, this mod takes those clicks. Use `//pos1` and `//pos2` there.
 
 ## How it works
 
@@ -43,11 +60,11 @@ Every tick does one thing, in this order: safety checks, item moves, shop, home,
 | `AutoAreaMiner` | Start-up, keybinds, events |
 | `Automation`, `Safety` | Main loop, pause and stop rules |
 | `config` | All settings, validation, saving |
-| `world` | Simplified view of nearby blocks |
+| `world` | Selection, simplified view of nearby blocks |
 | `mining` | 3x3 shape and target choice |
 | `nav` | Path search and walking |
 | `camera` | Turning |
-| `action` | Keys, block placing, item moves |
+| `action` | Wooden axe clicks, keys, block placing, item moves |
 | `command` | Shop, home, prices, webhook |
 | `gui` | Menu, status text, outlines |
 
@@ -56,7 +73,7 @@ Every tick does one thing, in this order: safety checks, item moves, shop, home,
 LICENSE
 README.md
 build.gradle
-download/auto-area-miner-1.0.0.zip
+download/auto-area-miner-1.1.0.zip
 gradle.properties
 gradle/wrapper/gradle-wrapper.jar
 gradle/wrapper/gradle-wrapper.properties
@@ -72,6 +89,7 @@ src/main/java/dev/areaminer/Safety.java
 src/main/java/dev/areaminer/action/InventoryMover.java
 src/main/java/dev/areaminer/action/Keys.java
 src/main/java/dev/areaminer/action/Placer.java
+src/main/java/dev/areaminer/action/SelectionWand.java
 src/main/java/dev/areaminer/camera/CameraController.java
 src/main/java/dev/areaminer/camera/CameraMotion.java
 src/main/java/dev/areaminer/command/Home.java
@@ -92,6 +110,7 @@ src/main/java/dev/areaminer/nav/Walker.java
 src/main/java/dev/areaminer/world/Area.java
 src/main/java/dev/areaminer/world/Cell.java
 src/main/java/dev/areaminer/world/Grid.java
+src/main/java/dev/areaminer/world/Selection.java
 src/main/java/dev/areaminer/world/WorldGrid.java
 src/main/resources/assets/autoareaminer/lang/en_us.json
 src/main/resources/fabric.mod.json
@@ -100,6 +119,7 @@ src/test/java/dev/areaminer/ConfigTest.java
 src/test/java/dev/areaminer/MiningTest.java
 src/test/java/dev/areaminer/PathSearchTest.java
 src/test/java/dev/areaminer/RulesTest.java
+src/test/java/dev/areaminer/SelectionTest.java
 src/test/java/dev/areaminer/TestGrid.java
 ```
 
@@ -128,6 +148,8 @@ An offer is matched by item type only, so read the enchantments yourself before 
 ## Limits
 
 - Pathfinding is simple: straight steps, one-block climbs, small drops, bridges and single steps. No swimming, ladders, parkour or pillaring up.
+- The mod may walk up to 5 blocks outside the selection, for example to mine a wall from in front of it.
+- Only chunks your client has loaded can be mined. If part of the selection is too far away, the mod says so when it stops.
 - Full-cube blocks only. A block hidden behind vines, grass or torches is skipped.
 - Targets touching lava or water are sealed or skipped, never mined open.
 - When something cannot be reached safely, mining stops and tells you how many blocks are left.
@@ -141,11 +163,8 @@ An offer is matched by item type only, so read the enchantments yourself before 
 | Tool mode | 3x3 tool | 3x3 tool, Single block | 3x3 tool: break one block and let the server or item clear the other eight. Single block: break every block one by one. |
 | 3x3 plane | Block face | Block face, Look direction | What the 3x3 lines up with: the block face you hit, or the direction you look. Change it if the wrong layer breaks. |
 | 3x3 update wait | 4 | 0 to 20 | Ticks to wait after a break so the server can remove the other blocks before the next target is picked. Raise it on high ping. |
-| Area radius | 5 | 1 to 24 | Blocks out from where you started, on each side. The mod never walks outside this area. |
-| Area up | 2 | 0 to 16 | Blocks above your starting feet level to mine. |
-| Area down | 0 | 0 to 16 | Blocks below your starting feet level to mine. At 0 the floor is left alone. |
 | Target priority | Nearest | Nearest, Top down, Least turning | Which block comes next once the 3x3 in front of you is clear. |
-| Show area | on | on, off | Outline the mining area, the current target and the walking path. |
+| Show area | on | on, off | Outline the selected area while you hold the wooden axe or mine, plus the current target and the walking path. |
 | Debug | off | on, off | Show extra details on screen and write state changes to the game log. |
 
 ### Blocks
@@ -240,7 +259,7 @@ An offer is matched by item type only, so read the enchantments yourself before 
 
 ## Tests
 
-Logic tests (3x3 orientation, target choice, cave edge cases, pause rules, settings, prices, purchase limits):
+Logic tests (area selection, 3x3 orientation, target choice, cave edge cases, pause rules, settings, prices, purchase limits):
 
 ```bash
 ./gradlew test
@@ -252,8 +271,11 @@ In-game tests. This opens a real client, builds a test world and plays it, with 
 ./gradlew runClientGameTest
 ```
 
+If it stops with `Network synchronizer in invalid state`, that is a timing bug in Fabric's test tool, not a failed check. Run it again, or run a part of it by setting `SCENARIO`, for example `SCENARIO=woodenAxeSelects,startNeedsASelection`.
+
 ### Check by hand on your server
 
+- [ ] A wooden axe sets both corners, and the chat shows the size you expect.
 - [ ] One hit with your tool clears the 3x3 the mod expects. If the wrong layer breaks, change `3x3 plane`.
 - [ ] Blocks do not come back after mining. If they do, raise `3x3 update wait`.
 - [ ] Pressing any movement key pauses at once.

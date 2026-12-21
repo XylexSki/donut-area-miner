@@ -3,8 +3,10 @@ package dev.areaminer.test;
 import com.mojang.blaze3d.platform.InputConstants;
 import dev.areaminer.AutoAreaMiner;
 import dev.areaminer.Automation;
+import dev.areaminer.action.SelectionWand;
 import dev.areaminer.config.Config;
 import dev.areaminer.gui.ClickGui;
+import dev.areaminer.world.Area;
 import java.util.List;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
@@ -14,6 +16,9 @@ import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.screens.inventory.ContainerScreen;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 
 /** Plays the mod in a real client. Run with ./gradlew runClientGameTest */
@@ -33,8 +38,11 @@ public final class InGameTest implements FabricClientGameTest {
 			command("gamemode survival @a");
 			command("effect give @a minecraft:night_vision infinite 0 true");
 			scenario("menu", this::menu);
+			scenario("woodenAxeSelects", this::woodenAxeSelects);
+			scenario("startNeedsASelection", this::startNeedsASelection);
 			scenario("minesWholeAreaWith3x3Tool", () -> minesWholeArea(true));
 			scenario("minesWholeAreaBlockByBlock", () -> minesWholeArea(false));
+			scenario("bigSelections", this::bigSelections);
 			scenario("worksAtTheSlowestCameraSpeed", this::worksAtTheSlowestCameraSpeed);
 			scenario("playerInputPausesMining", this::playerInputPausesMining);
 			scenario("leavesHiddenLavaClosed", this::leavesHiddenLavaClosed);
@@ -62,6 +70,7 @@ public final class InGameTest implements FabricClientGameTest {
 			Config.DEBUG.set(true);
 			Config.INPUT_WAIT.set(0.2);
 			Config.AIM_SPEED.setText("20, 40");
+			AutoAreaMiner.SELECTION.clear();
 		});
 		FakeServer.area3x3 = true;
 		FakeServer.COMMANDS.clear();
@@ -73,9 +82,21 @@ public final class InGameTest implements FabricClientGameTest {
 		command("fill -14 " + (Y - 1) + " -14 14 " + (Y - 1) + " 14 bedrock");
 		command("tp @a 0.5 " + Y + " 0.5 0 0");
 		context.waitTicks(10);
+		select(-5, Y, -5, 5, Y + 2, 5);
 		System.out.println("SCENARIO " + name);
 		body.run();
 		System.out.println("PASSED " + name);
+	}
+
+	private void select(int x1, int y1, int z1, int x2, int y2, int z2) {
+		context.runOnClient(mc -> {
+			AutoAreaMiner.SELECTION.set(1, new BlockPos(x1, y1, z1), mc.level.dimension());
+			AutoAreaMiner.SELECTION.set(2, new BlockPos(x2, y2, z2), mc.level.dimension());
+		});
+	}
+
+	private Area selected() {
+		return context.computeOnClient(mc -> AutoAreaMiner.SELECTION.area(mc.level.dimension()));
 	}
 
 	private void command(String command) {
@@ -104,7 +125,7 @@ public final class InGameTest implements FabricClientGameTest {
 		}
 	}
 
-	private int count(net.minecraft.world.level.block.Block block, int r, int yFrom, int yTo) {
+	private int count(Block block, int r, int yFrom, int yTo) {
 		return world.getServer().computeOnServer(server -> {
 			int found = 0;
 			for (BlockPos p : BlockPos.betweenClosed(-r, yFrom, -r, r, yTo, r)) {
@@ -144,8 +165,8 @@ public final class InGameTest implements FabricClientGameTest {
 		context.waitTick();
 		check(Config.AIM_SPEED.text().equals("3 - 90"), "typed range was " + Config.AIM_SPEED.text());
 		// Drag a slider to its end
-		click("Area radius", 0.99, 0.72);
-		check(Config.RADIUS.asInt() >= 22, "slider was " + Config.RADIUS.text());
+		click("Max drop", 0.99, 0.72);
+		check(Config.MAX_DROP.asInt() == 3, "slider was " + Config.MAX_DROP.text());
 		context.getInput().pressKey(InputConstants.KEY_ESCAPE);
 		context.waitForScreen(null);
 		check(java.nio.file.Files.exists(AutoAreaMiner.configFile()), "closing the menu saves");
@@ -179,6 +200,111 @@ public final class InGameTest implements FabricClientGameTest {
 		context.waitTicks(2);
 	}
 
+	/** Uses real mouse clicks from start to end. */
+	private void woodenAxeSelects() {
+		BlockPos chest = new BlockPos(0, Y + 1, 3);
+		BlockPos log = new BlockPos(-3, Y + 1, 0);
+		context.runOnClient(mc -> AutoAreaMiner.SELECTION.clear());
+		command("setblock 0 " + (Y + 1) + " 3 chest");
+		command("setblock -3 " + (Y + 1) + " 0 oak_log");
+		give("wooden_axe", "stick");
+		context.getInput().holdMouseFor(0, 60); // long enough to break the chest
+		check(selected() == null, "one corner is not a selection");
+		check(context.computeOnClient(mc -> AutoAreaMiner.SELECTION.outline(mc.level.dimension())).equals(Area.between(chest, chest)), "left-click sets position 1");
+		check(blockAt(chest) == Blocks.CHEST, "the axe must not break blocks");
+		context.runOnClient(miner::start);
+		check(!miner.running(), "half a selection must not start");
+
+		context.getInput().pressMouse(1);
+		context.waitTicks(10);
+		check(selected().equals(Area.between(chest, chest)), "right-click sets position 2, was " + selected());
+		check(context.computeOnClient(mc -> mc.screen == null), "the axe must not open chests");
+		command("tp @a 0.5 " + Y + " 0.5 90 0");
+		context.waitTicks(10);
+		context.getInput().holdMouse(1);
+		context.waitTicks(5);
+		check(selected().equals(Area.between(chest, log)), "position 2 moves, was " + selected());
+		check(blockAt(log) == Blocks.OAK_LOG, "the axe must not strip logs");
+		command("tp @a 0.5 " + Y + " 0.5 0 0");
+		context.waitTicks(15);
+		check(selected().equals(Area.between(chest, log)), "holding the button sets one corner only, was " + selected());
+		context.getInput().releaseMouse(1);
+		context.takeScreenshot("selection");
+		context.getInput().setCursorPos(2, 100);
+
+		// Anything but the main-hand axe works as before
+		command("tp @a 0.5 " + Y + " 0.5 0 0");
+		command("item replace entity @a weapon.offhand with wooden_axe");
+		context.runOnClient(mc -> mc.player.getInventory().setSelectedSlot(1));
+		context.waitTicks(10);
+		context.getInput().pressMouse(1);
+		context.waitForScreen(ContainerScreen.class);
+		context.setScreen(() -> null);
+		context.waitTicks(5);
+		context.getInput().holdMouseFor(0, 120);
+		context.waitTicks(5);
+		check(blockAt(chest) == Blocks.AIR, "other items still break blocks");
+		check(selected().equals(Area.between(chest, log)), "other items leave the selection alone");
+
+		// The axe itself still hits mobs
+		command("summon pig 0.5 " + Y + " 2.5 {NoAI:1b}");
+		context.runOnClient(mc -> mc.player.getInventory().setSelectedSlot(0));
+		command("tp @a 0.5 " + Y + " 0.5 0 30");
+		context.waitTicks(20);
+		context.getInput().pressMouse(0);
+		context.waitTicks(5);
+		check(world.getServer().computeOnServer(server -> server.overworld().getEntities(EntityType.PIG, p -> p.getHealth() < p.getMaxHealth()).size()) == 1,
+				"the axe still hits mobs");
+		command("kill @e[type=pig]");
+	}
+
+	private Block blockAt(BlockPos pos) {
+		return world.getServer().computeOnServer(server -> server.overworld().getBlockState(pos).getBlock());
+	}
+
+	private void startNeedsASelection() {
+		command("fill 9 " + Y + " 0 9 " + (Y + 2) + " 0 deepslate");
+		give("netherite_pickaxe", "wooden_axe");
+		context.runOnClient(mc -> AutoAreaMiner.SELECTION.clear());
+		refused("nothing is selected");
+		select(9, Y, 0, 9, Y + 2, 0);
+		refused("too far from the selection");
+		command("tp @a 5.5 " + Y + " 0.5 -90 0");
+		context.runOnClient(mc -> mc.player.getInventory().setSelectedSlot(1));
+		context.waitTicks(10);
+		refused("the wooden axe is not a mining tool");
+		context.runOnClient(mc -> mc.player.getInventory().setSelectedSlot(0));
+		start();
+		context.waitFor(mc -> miner.status().equals("Mining"));
+		// The axe cannot change the area while mining
+		Area before = selected();
+		context.getInput().holdKey(o -> o.keyShift);
+		context.waitFor(mc -> miner.status().startsWith("Paused"));
+		context.runOnClient(mc -> mc.player.getInventory().setSelectedSlot(1));
+		context.getInput().pressMouse(0);
+		context.waitTicks(2);
+		check(miner.running() && SelectionWand.holding(context.computeOnClient(mc -> mc.player)), "the axe was in hand");
+		check(selected().equals(before), "no change while mining, was " + selected());
+		context.getInput().releaseKey(o -> o.keyShift);
+		waitForStop(60);
+		check(count(Blocks.DEEPSLATE, 14, Y, Y + 2) == 0, "a wall is mined from outside, " + miner.status());
+
+		command("execute in minecraft:the_nether run tp @a 0.5 " + Y + " 0.5");
+		context.waitFor(mc -> mc.level != null && mc.level.dimension() == Level.NETHER && mc.screen == null, 1200);
+		context.waitTicks(20);
+		refused("the selection is in the overworld");
+		check(selected() == null, "no selection in the nether");
+		command("execute in minecraft:overworld run tp @a 0.5 " + Y + " 0.5");
+		context.waitFor(mc -> mc.level != null && mc.level.dimension() == Level.OVERWORLD && mc.screen == null, 1200);
+		context.waitTicks(20);
+		check(before.equals(selected()), "still there after coming back");
+	}
+
+	private void refused(String why) {
+		context.runOnClient(miner::start);
+		check(!miner.running(), "must not start: " + why);
+	}
+
 	private void minesWholeArea(boolean tool3x3) {
 		FakeServer.area3x3 = tool3x3;
 		command("fill -5 " + Y + " -5 5 " + (Y + 2) + " 5 deepslate");
@@ -186,16 +312,37 @@ public final class InGameTest implements FabricClientGameTest {
 		give("netherite_pickaxe[enchantments={efficiency:5}]");
 		context.runOnClient(mc -> {
 			Config.TOOL_MODE.set(tool3x3 ? Config.ToolMode.AREA_3X3 : Config.ToolMode.SINGLE);
-			Config.RADIUS.set(tool3x3 ? 4.0 : 2.0);
 		});
+		int r = tool3x3 ? 4 : 2;
+		select(-r, Y, -r, r, Y + 2, r);
 		start();
 		context.waitTicks(100);
 		context.takeScreenshot("mining-" + (tool3x3 ? "3x3" : "single"));
 		waitForStop(150);
-		int left = count(Blocks.DEEPSLATE, tool3x3 ? 4 : 2, Y, Y + 2);
+		int left = count(Blocks.DEEPSLATE, r, Y, Y + 2);
 		check(left == 0, left + " blocks left, " + miner.status());
 		check(count(Blocks.BEDROCK, 5, Y - 1, Y - 1) == 121, "floor must stay");
 		check(miner.status().equals("Area finished"), miner.status());
+	}
+
+	private void bigSelections() {
+		command("fill 13 " + Y + " 0 13 " + (Y + 1) + " 0 deepslate");
+		command("tp @a -12.5 " + Y + " 0.5 90 0");
+		give("netherite_pickaxe[enchantments={efficiency:5}]");
+		select(-14, Y, -14, 14, Y + 5, 14);
+		start();
+		waitForStop(60);
+		check(count(Blocks.DEEPSLATE, 14, Y, Y + 5) == 0, "blocks beyond the first search range are found, " + miner.status());
+		check(miner.status().equals("Area finished"), miner.status());
+
+		select(-100, Y + 1, -100, 99, Y + 100, 99); // empty air, exactly the largest size, wider than the loaded world
+		long begin = System.currentTimeMillis();
+		start();
+		waitForStop(60);
+		System.out.println("Searched the largest selection in " + (System.currentTimeMillis() - begin) + " ms");
+		check(miner.status().equals("The rest of the selection is too far away to load"), miner.status());
+		context.runOnClient(mc -> AutoAreaMiner.SELECTION.set(2, new BlockPos(100, Y + 100, 99), mc.level.dimension()));
+		refused("one row too large");
 	}
 
 	private void worksAtTheSlowestCameraSpeed() {
@@ -252,11 +399,8 @@ public final class InGameTest implements FabricClientGameTest {
 		command("fill -2 " + (Y - 1) + " -2 2 " + (Y - 1) + " 2 deepslate");
 		command("setblock 0 " + (Y - 1) + " 2 lava");
 		give("netherite_pickaxe[enchantments={efficiency:5}]", "deepslate 32");
-		context.runOnClient(mc -> {
-			Config.TOOL_MODE.set(Config.ToolMode.SINGLE);
-			Config.RADIUS.set(2.0);
-			Config.DOWN.set(1.0);
-		});
+		context.runOnClient(mc -> Config.TOOL_MODE.set(Config.ToolMode.SINGLE));
+		select(-2, Y - 1, -2, 2, Y + 2, 2);
 		start();
 		context.waitTicks(200);
 		context.takeScreenshot("lava");
@@ -274,7 +418,7 @@ public final class InGameTest implements FabricClientGameTest {
 		command("fill -14 " + (Y - 1) + " 2 14 " + (Y - 1) + " 4 air");
 		command("fill -1 " + Y + " 9 1 " + (Y + 1) + " 9 deepslate");
 		give("netherite_pickaxe[enchantments={efficiency:5}]", "deepslate 32");
-		context.runOnClient(mc -> Config.RADIUS.set(9.0));
+		select(-9, Y, -9, 9, Y + 2, 9);
 		start();
 		waitForStop(60);
 		check(count(Blocks.DEEPSLATE, 9, Y, Y + 1) == 0, "far wall must be mined, " + miner.status());

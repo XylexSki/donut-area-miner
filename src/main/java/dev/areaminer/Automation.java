@@ -6,6 +6,7 @@ import dev.areaminer.Safety.Verdict;
 import dev.areaminer.action.InventoryMover;
 import dev.areaminer.action.Keys;
 import dev.areaminer.action.Placer;
+import dev.areaminer.action.SelectionWand;
 import dev.areaminer.camera.CameraController;
 import dev.areaminer.command.Home;
 import dev.areaminer.command.Shop;
@@ -29,10 +30,13 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.util.Util;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
@@ -40,6 +44,8 @@ import net.minecraft.world.phys.Vec3;
 /** The main loop. Runs once per client tick and does at most one thing at a time. */
 public final class Automation {
 	private static final long SEARCH_NANOS = 3_000_000;
+	/** Blocks around the player to search first. Doubles until something is found, so large areas stay quick. */
+	private static final int SEARCH_RANGE = 24;
 	private static final int SKIP_TICKS = 200;
 	private static final int MAX_REBREAKS = 5;
 	private static final int MAX_BLOCKED = 6;
@@ -56,7 +62,7 @@ public final class Automation {
 	private boolean running;
 	private String status = "";
 	private ClientLevel level;
-	private BlockPos anchor;
+	private Area area;
 	private Item toolItem;
 	private int toolSlot;
 	private long lastInput;
@@ -70,6 +76,7 @@ public final class Automation {
 	private int settle;
 	private BlockPos seal;
 	private PathSearch search;
+	private int searchRange;
 	private int blockedPaths;
 	private int retries;
 	private int mined;
@@ -101,9 +108,9 @@ public final class Automation {
 		return walker;
 	}
 
-	/** The area being mined, or the one that Start would use. */
-	public Area area(LocalPlayer player) {
-		return Area.around(running ? anchor : Walker.feet(player), Config.RADIUS.asInt(), Config.UP.asInt(), Config.DOWN.asInt());
+	/** The area being mined since the last start. */
+	public Area area() {
+		return area;
 	}
 
 	public void toggle(Minecraft mc) {
@@ -118,14 +125,25 @@ public final class Automation {
 		if (mc.player == null || running) {
 			return;
 		}
+		ResourceKey<Level> world = mc.level.dimension();
+		String problem = AutoAreaMiner.SELECTION.problem(world);
+		if (problem != null) {
+			tell(mc, problem);
+			return;
+		}
+		Area selected = AutoAreaMiner.SELECTION.area(world);
+		if (!selected.inflate(PathSearch.MARGIN).contains(Walker.feet(mc.player))) {
+			tell(mc, "Stand within " + PathSearch.MARGIN + " blocks of your selection");
+			return;
+		}
 		ItemStack tool = mc.player.getMainHandItem();
-		if (!tool.has(DataComponents.TOOL)) {
+		if (!tool.has(DataComponents.TOOL) || SelectionWand.holding(mc.player)) {
 			tell(mc, "Hold your mining tool first");
 			return;
 		}
 		running = true;
 		level = mc.level;
-		anchor = Walker.feet(mc.player).immutable();
+		area = selected;
 		toolItem = tool.getItem();
 		toolSlot = mc.player.getInventory().getSelectedSlot();
 		lastInput = Util.getMillis() - 60_000;
@@ -224,7 +242,7 @@ public final class Automation {
 		}
 
 		BlockPos feet = Walker.feet(player);
-		boolean inside = area(player).inflate(2).contains(feet);
+		boolean inside = area.inflate(PathSearch.MARGIN + 1).contains(feet);
 		if (home.tick(mc, inside)) {
 			setStatus("Waiting for home command");
 			return;
@@ -256,7 +274,7 @@ public final class Automation {
 	private void work(Minecraft mc, LocalPlayer player, BlockPos feet) {
 		Grid grid = new WorldGrid(level, player.getInventory().getItem(toolSlot), this::leaveAlone);
 		double reach = player.blockInteractionRange() - 0.1;
-		TargetSelector selector = new TargetSelector(grid, area(player), reach, Config.TOOL_MODE.get(), Config.PLANE.get(), Config.PRIORITY.get());
+		TargetSelector selector = new TargetSelector(grid, area, reach, Config.TOOL_MODE.get(), Config.PLANE.get(), Config.PRIORITY.get());
 
 		if (target != null && grid.at(target.pos()) != Cell.MINE) {
 			finishBreak(target.pos());
@@ -348,7 +366,6 @@ public final class Automation {
 
 	/** The nearest fluid in reach that keeps a target from being mined. */
 	private BlockPos findSeal(LocalPlayer player, Grid grid, double reach) {
-		Area area = area(player);
 		int r = (int) Math.ceil(reach);
 		BlockPos eye = BlockPos.containing(player.getEyePosition());
 		BlockPos best = null;
@@ -390,7 +407,7 @@ public final class Automation {
 		setStatus("Looking for blocks");
 		if (search == null) {
 			boolean canPlace = Config.BRIDGE.get() && Placer.hasSupport(player.getInventory());
-			search = new PathSearch(selector, feet, new PathSearch.Rules(Config.MAX_DROP.asInt(), Config.HAZARD.asInt(), canPlace,
+			search = new PathSearch(selector, area.near(feet, searchRange), feet, new PathSearch.Rules(Config.MAX_DROP.asInt(), Config.HAZARD.asInt(), canPlace,
 					player.getEyeHeight(), this::leaveAlone));
 		}
 		PathSearch.State state = search.advance(SEARCH_NANOS);
@@ -407,16 +424,24 @@ public final class Automation {
 					walker.start(search.path());
 				}
 				search = null;
+				searchRange = SEARCH_RANGE;
 			}
 			case NONE -> {
+				boolean everywhere = search.within().equals(area);
 				search = null;
+				if (!everywhere) {
+					searchRange *= 2;
+					return;
+				}
 				// Give blocks that failed earlier another chance before calling it done.
 				if (retries < MAX_RETRIES && skipped.values().removeIf(until -> until != Integer.MAX_VALUE)) {
 					retries++;
 					return;
 				}
 				int left = remaining + (int) skipped.values().stream().filter(until -> until > ticks).count();
-				stop(mc, left == 0 ? "Area finished" : "Finished, " + left + " blocks not safely reachable", true);
+				boolean loaded = ChunkPos.rangeClosed(new ChunkPos(area.min()), new ChunkPos(area.max()))
+						.allMatch(chunk -> level.getChunkSource().hasChunk(chunk.x, chunk.z));
+				stop(mc, !loaded ? "The rest of the selection is too far away to load" : left == 0 ? "Area finished" : "Finished, " + left + " blocks not safely reachable", true);
 			}
 		}
 	}
@@ -443,6 +468,7 @@ public final class Automation {
 		target = null;
 		seal = null;
 		search = null;
+		searchRange = SEARCH_RANGE;
 		settle = 0;
 		walker.cancel();
 	}

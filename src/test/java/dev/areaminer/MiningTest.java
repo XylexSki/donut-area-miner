@@ -24,7 +24,7 @@ import org.junit.jupiter.api.Test;
 class MiningTest {
 	private static final BlockPos FEET = new BlockPos(0, 0, 0);
 	private static final Vec3 EYE = new Vec3(0.5, 1.62, 0.5);
-	private static final Area AREA = Area.around(FEET, 5, 2, 0);
+	private static final Area AREA = Area.between(FEET.offset(-5, 0, -5), FEET.offset(5, 2, 5));
 
 	/** Solid target rock with a 1x3 tunnel ending at z=2; the wall starts at z=3. */
 	private static TestGrid tunnel() {
@@ -117,7 +117,7 @@ class MiningTest {
 
 	@Test
 	void neverRemovesTheLastFloorUnderThePlayer() {
-		Area deep = Area.around(FEET, 5, 2, 3);
+		Area deep = Area.between(FEET.offset(-5, -3, -5), FEET.offset(5, 2, 5));
 		TestGrid grid = new TestGrid(Cell.OPEN).set(0, -1, 0, Cell.MINE);
 		TargetSelector selector = new TargetSelector(grid, deep, 4.4, ToolMode.SINGLE, Plane.FACE, Priority.NEAREST);
 		assertNull(selector.select(EYE, FEET, Direction.DOWN));

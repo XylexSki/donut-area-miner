@@ -22,7 +22,7 @@ import org.junit.jupiter.api.Test;
 
 class PathSearchTest {
 	private static final BlockPos START = BlockPos.ZERO;
-	private static final Area AREA = Area.around(START, 12, 3, 3);
+	private static final Area AREA = Area.between(new BlockPos(-12, -3, -12), new BlockPos(12, 3, 12));
 
 	/** A straight 1x2 corridor along +x in rock we do not mine, with one target at the far end. */
 	private static TestGrid corridor() {
@@ -30,8 +30,12 @@ class PathSearchTest {
 	}
 
 	private static PathSearch search(TestGrid grid, int maxDrop, boolean canPlace, Predicate<BlockPos> blocked) {
-		TargetSelector selector = new TargetSelector(grid, AREA, 4.4, ToolMode.SINGLE, Plane.FACE, Priority.NEAREST);
-		return new PathSearch(selector, START, new Rules(maxDrop, 1, canPlace, 1.62, blocked));
+		return search(grid, AREA, START, maxDrop, canPlace, blocked);
+	}
+
+	private static PathSearch search(TestGrid grid, Area area, BlockPos start, int maxDrop, boolean canPlace, Predicate<BlockPos> blocked) {
+		TargetSelector selector = new TargetSelector(grid, area, 4.4, ToolMode.SINGLE, Plane.FACE, Priority.NEAREST);
+		return new PathSearch(selector, area, start, new Rules(maxDrop, 1, canPlace, 1.62, blocked));
 	}
 
 	private static State run(PathSearch search) {
@@ -119,6 +123,15 @@ class PathSearchTest {
 	void neverLeavesTheArea() {
 		TestGrid open = new TestGrid(Cell.OPEN).fill(-40, -1, -40, 40, -1, 40, Cell.SOLID).set(30, 1, 0, Cell.MINE);
 		assertEquals(State.NONE, run(open));
+	}
+
+	@Test
+	void minesFromOutsideButStaysCloseToTheArea() {
+		Area wall = Area.between(new BlockPos(11, 0, 0), new BlockPos(11, 2, 0));
+		PathSearch near = search(corridor(), wall, new BlockPos(6, 0, 0), 1, false, p -> false);
+		assertEquals(State.FOUND, run(near));
+		assertTrue(near.path().stream().allMatch(s -> !wall.contains(s.pos()) && wall.inflate(PathSearch.MARGIN).contains(s.pos())));
+		assertEquals(State.NONE, run(search(corridor(), wall, new BlockPos(2, 0, 0), 1, false, p -> false)), "too far away to walk there");
 	}
 
 	@Test

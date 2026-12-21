@@ -35,9 +35,12 @@ public final class PathSearch {
 	private record Node(BlockPos pos, BlockPos place, Node parent, double cost) {
 	}
 
+	/** How far outside the area the player may stand, so blocks at its edge can be mined from outside. */
+	public static final int MARGIN = 5;
 	private static final double PLACE_COST = 6;
 
 	private final Grid grid;
+	private final Area within;
 	private final Area walkable;
 	private final TargetSelector selector;
 	private final Rules rules;
@@ -48,12 +51,14 @@ public final class PathSearch {
 	private Node goal;
 	private Target target;
 
-	public PathSearch(TargetSelector selector, BlockPos start, Rules rules) {
+	/** @param within the part of the selector's area to search */
+	public PathSearch(TargetSelector selector, Area within, BlockPos start, Rules rules) {
 		this.grid = selector.grid();
-		this.walkable = selector.area().inflate(1);
+		this.within = within;
+		this.walkable = within.inflate(MARGIN);
 		this.selector = selector;
 		this.rules = rules;
-		this.scan = BlockPos.betweenClosed(selector.area().min(), selector.area().max()).iterator();
+		this.scan = BlockPos.betweenClosed(within.min(), within.max()).iterator();
 		add(new Node(start.immutable(), null, null, 0));
 	}
 
@@ -94,6 +99,10 @@ public final class PathSearch {
 			out.addFirst(new Step(n.pos, n.place));
 		}
 		return out;
+	}
+
+	public Area within() {
+		return within;
 	}
 
 	public Target target() {

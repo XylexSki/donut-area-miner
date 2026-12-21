@@ -183,16 +183,10 @@ public final class Config {
 			"What the 3x3 lines up with: the block face you hit, or the direction you look. Change it if the wrong layer breaks."));
 	public static final Num SETTLE = add("Mining", new Num("settle_ticks", "3x3 update wait", 4, 0, 20, 1,
 			"Ticks to wait after a break so the server can remove the other blocks before the next target is picked. Raise it on high ping."));
-	public static final Num RADIUS = add("Mining", new Num("radius", "Area radius", 5, 1, 24, 1,
-			"Blocks out from where you started, on each side. The mod never walks outside this area."));
-	public static final Num UP = add("Mining", new Num("area_up", "Area up", 2, 0, 16, 1,
-			"Blocks above your starting feet level to mine."));
-	public static final Num DOWN = add("Mining", new Num("area_down", "Area down", 0, 0, 16, 1,
-			"Blocks below your starting feet level to mine. At 0 the floor is left alone."));
 	public static final Choice<Priority> PRIORITY = add("Mining", new Choice<>("priority", "Target priority", Priority.NEAREST,
 			"Which block comes next once the 3x3 in front of you is clear."));
 	public static final Bool SHOW_AREA = add("Mining", new Bool("show_area", "Show area", true,
-			"Outline the mining area, the current target and the walking path."));
+			"Outline the selected area while you hold the wooden axe or mine, plus the current target and the walking path."));
 	public static final Bool DEBUG = add("Mining", new Bool("debug", "Debug", false,
 			"Show extra details on screen and write state changes to the game log."));
 

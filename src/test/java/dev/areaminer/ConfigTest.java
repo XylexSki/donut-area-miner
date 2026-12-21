@@ -88,12 +88,13 @@ class ConfigTest {
 	@Test
 	void badEntriesFallBackOneByOne() throws IOException {
 		Path file = dir.resolve("config.json");
-		Files.writeString(file, "{\"radius\": 9999, \"aim_speed\": \"oops\", \"target_blocks\": [], \"debug\": true, \"unknown\": 1}");
+		Files.writeString(file, "{\"max_drop\": 9999, \"radius\": 9, \"aim_speed\": \"oops\", \"target_blocks\": [], \"debug\": true, \"unknown\": 1}");
 		Config.load(file);
-		assertEquals(24, Config.RADIUS.asInt());
+		assertEquals(3, Config.MAX_DROP.asInt());
 		assertEquals(Config.AIM_SPEED.def, Config.AIM_SPEED.get());
 		assertEquals(Config.TARGETS.def, Config.TARGETS.get());
 		assertTrue(Config.DEBUG.get());
+		assertFalse(Config.toJson().toString().contains("radius"), "settings of older versions are dropped");
 	}
 
 	@Test
@@ -102,7 +103,7 @@ class ConfigTest {
 		Files.writeString(file, "{ not json");
 		Config.load(file);
 		assertEquals("{ not json", Files.readString(dir.resolve("config.json.broken")));
-		assertEquals(Config.RADIUS.def, Config.RADIUS.get());
+		assertEquals(Config.MAX_DROP.def, Config.MAX_DROP.get());
 	}
 
 	@Test

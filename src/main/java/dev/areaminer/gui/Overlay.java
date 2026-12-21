@@ -2,6 +2,7 @@ package dev.areaminer.gui;
 
 import dev.areaminer.AutoAreaMiner;
 import dev.areaminer.Automation;
+import dev.areaminer.action.SelectionWand;
 import dev.areaminer.config.Config;
 import dev.areaminer.nav.PathSearch.Step;
 import dev.areaminer.world.Area;
@@ -46,12 +47,14 @@ public final class Overlay {
 	/** Must run inside a client tick, where the game collects outlines. */
 	public static void world(Minecraft mc) {
 		Automation miner = AutoAreaMiner.AUTOMATION;
-		if (!Config.SHOW_AREA.get() || !miner.running() && !(mc.screen instanceof ClickGui)) {
+		if (!Config.SHOW_AREA.get() || !miner.running() && !(mc.screen instanceof ClickGui) && !SelectionWand.holding(mc.player)) {
 			return;
 		}
 		int color = Config.ACCENT.get().color;
-		Area area = miner.area(mc.player);
-		Gizmos.cuboid(AABB.encapsulatingFullBlocks(area.min(), area.max()), GizmoStyle.stroke(color, 2)).setAlwaysOnTop();
+		Area area = miner.running() ? miner.area() : AutoAreaMiner.SELECTION.outline(mc.level.dimension());
+		if (area != null) {
+			Gizmos.cuboid(AABB.encapsulatingFullBlocks(area.min(), area.max()), GizmoStyle.stroke(color, 2)).setAlwaysOnTop();
+		}
 		if (miner.target() != null) {
 			Gizmos.cuboid(new AABB(miner.target().pos()).inflate(0.01), GizmoStyle.strokeAndFill(color, 2, color & 0x40FFFFFF));
 		}

@@ -3,7 +3,7 @@
 	"id": "autoareaminer",
 	"version": "${version}",
 	"name": "Auto Area Miner",
-	"description": "Mines an area around you with a 3x3 tool, using normal player controls. Client-side only.",
+	"description": "Mines the area you select with a 3x3 tool, using normal player controls. Client-side only.",
 	"authors": [
 		"Auto Area Miner contributors"
 	],

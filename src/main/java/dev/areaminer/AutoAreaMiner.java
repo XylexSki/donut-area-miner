@@ -1,9 +1,11 @@
 package dev.areaminer;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import dev.areaminer.action.SelectionWand;
 import dev.areaminer.config.Config;
 import dev.areaminer.gui.ClickGui;
 import dev.areaminer.gui.Overlay;
+import dev.areaminer.world.Selection;
 import java.nio.file.Path;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
@@ -23,6 +25,7 @@ public final class AutoAreaMiner implements ClientModInitializer {
 	public static final String ID = "autoareaminer";
 	public static final Logger LOG = LoggerFactory.getLogger("Auto Area Miner");
 	public static final Automation AUTOMATION = new Automation();
+	public static final Selection SELECTION = new Selection();
 
 	private static final KeyMapping.Category CATEGORY = KeyMapping.Category.register(Identifier.fromNamespaceAndPath(ID, "main"));
 	public static final KeyMapping TOGGLE_KEY = new KeyMapping("key.autoareaminer.toggle", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_K, CATEGORY);
@@ -33,6 +36,7 @@ public final class AutoAreaMiner implements ClientModInitializer {
 		Config.load(configFile());
 		KeyBindingHelper.registerKeyBinding(TOGGLE_KEY);
 		KeyBindingHelper.registerKeyBinding(GUI_KEY);
+		SelectionWand.register();
 		HudElementRegistry.addLast(Identifier.fromNamespaceAndPath(ID, "status"), Overlay::hud);
 		// Start of tick: keys and camera set here are used by vanilla in the same tick.
 		ClientTickEvents.START_CLIENT_TICK.register(this::tick);

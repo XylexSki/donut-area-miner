@@ -59,7 +59,7 @@ public final class ClickGui extends Screen {
 		panels.clear();
 		editor = null;
 		Panel actions = panel("Actions");
-		add(actions, new Row.Action(this, "Mining", "Start or stop. Hold your mining tool first. The area is centred on where you stand.",
+		add(actions, new Row.Action(this, "Mining", "Start or stop. First left-click and right-click two corner blocks with a wooden axe, then hold your mining tool.",
 				() -> AutoAreaMiner.AUTOMATION.running() ? "Stop" : "Start", () -> {
 					onClose();
 					AutoAreaMiner.AUTOMATION.toggle(minecraft);
