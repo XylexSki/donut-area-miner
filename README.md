@@ -6,7 +6,7 @@ A client-side Fabric mod for Minecraft 1.21.11. It mines an area around you with
 
 ## Download
 
-Get `auto-area-miner-1.0.0.zip` from [Releases](https://github.com/XylexSki/donut-area-miner/releases/latest). Unzip it and put the `.jar` in your `mods` folder together with [Fabric API](https://modrinth.com/mod/fabric-api) for 1.21.11, on Fabric Loader 0.19.0 or newer.
+[Download auto-area-miner-1.0.0.zip](https://github.com/XylexSki/donut-area-miner/raw/main/download/auto-area-miner-1.0.0.zip). Unzip it and put the `.jar` in your `mods` folder together with [Fabric API](https://modrinth.com/mod/fabric-api) for 1.21.11, on Fabric Loader 0.19.0 or newer.
 
 ## Build and run
 
@@ -56,6 +56,7 @@ Every tick does one thing, in this order: safety checks, item moves, shop, home,
 LICENSE
 README.md
 build.gradle
+download/auto-area-miner-1.0.0.zip
 gradle.properties
 gradle/wrapper/gradle-wrapper.jar
 gradle/wrapper/gradle-wrapper.properties
