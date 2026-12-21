@@ -1,0 +1,23 @@
+{
+	"schemaVersion": 1,
+	"id": "autoareaminer",
+	"version": "${version}",
+	"name": "Auto Area Miner",
+	"description": "Mines an area around you with a 3x3 tool, using normal player controls. Client-side only.",
+	"authors": [
+		"Auto Area Miner contributors"
+	],
+	"license": "MIT",
+	"environment": "client",
+	"entrypoints": {
+		"client": [
+			"dev.areaminer.AutoAreaMiner"
+		]
+	},
+	"depends": {
+		"fabricloader": ">=0.19.0",
+		"minecraft": "1.21.11",
+		"java": ">=21",
+		"fabric-api": "*"
+	}
+}

@@ -1,0 +1,65 @@
+package dev.areaminer.gui;
+
+import dev.areaminer.AutoAreaMiner;
+import dev.areaminer.Automation;
+import dev.areaminer.config.Config;
+import dev.areaminer.nav.PathSearch.Step;
+import dev.areaminer.world.Area;
+import java.util.ArrayList;
+import java.util.List;
+import net.minecraft.client.DeltaTracker;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.gizmos.GizmoStyle;
+import net.minecraft.gizmos.Gizmos;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+
+/** Status text and world outlines. */
+public final class Overlay {
+	private Overlay() {
+	}
+
+	public static void hud(GuiGraphics graphics, DeltaTracker delta) {
+		Automation miner = AutoAreaMiner.AUTOMATION;
+		Minecraft mc = Minecraft.getInstance();
+		if (!miner.running() || mc.player == null || mc.getDebugOverlay().showDebugScreen()) {
+			return;
+		}
+		List<String> lines = new ArrayList<>();
+		lines.add("Auto Area Miner: " + miner.status());
+		if (!miner.shopNote().isEmpty() && !miner.shopNote().equals(miner.status())) {
+			lines.add("Shop: " + miner.shopNote());
+		}
+		if (Config.DEBUG.get()) {
+			lines.add("Hits " + miner.mined() + ", path " + miner.walker().remaining().size()
+					+ ", target " + (miner.target() == null ? "none" : miner.target().pos().toShortString()));
+		}
+		int width = lines.stream().mapToInt(mc.font::width).max().orElse(0);
+		graphics.fill(4, 4, 20 + width, 8 + lines.size() * 11, 0xB0101211);
+		graphics.fill(8, 9, 13, 14, miner.status().startsWith("Paused") ? 0xFFF2C14E : 0xFF6FD98A);
+		for (int i = 0; i < lines.size(); i++) {
+			graphics.drawString(mc.font, lines.get(i), 16, 8 + i * 11, i == 0 ? 0xFFF2F2F2 : 0xFF9A9A9A, false);
+		}
+	}
+
+	/** Must run inside a client tick, where the game collects outlines. */
+	public static void world(Minecraft mc) {
+		Automation miner = AutoAreaMiner.AUTOMATION;
+		if (!Config.SHOW_AREA.get() || !miner.running() && !(mc.screen instanceof ClickGui)) {
+			return;
+		}
+		int color = Config.ACCENT.get().color;
+		Area area = miner.area(mc.player);
+		Gizmos.cuboid(AABB.encapsulatingFullBlocks(area.min(), area.max()), GizmoStyle.stroke(color, 2)).setAlwaysOnTop();
+		if (miner.target() != null) {
+			Gizmos.cuboid(new AABB(miner.target().pos()).inflate(0.01), GizmoStyle.strokeAndFill(color, 2, color & 0x40FFFFFF));
+		}
+		Vec3 last = mc.player.position().add(0, 0.1, 0);
+		for (Step step : miner.walker().remaining()) {
+			Vec3 next = Vec3.atBottomCenterOf(step.pos()).add(0, 0.1, 0);
+			Gizmos.line(last, next, color, 2);
+			last = next;
+		}
+	}
+}

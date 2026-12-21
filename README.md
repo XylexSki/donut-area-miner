@@ -1,1 +1,264 @@
-# donut-area-miner
+# Auto Area Miner
+
+A client-side Fabric mod for Minecraft 1.21.11. It mines an area around you with a 3x3 tool, walks through caves inside that area, and gives control back the moment you touch a key or the mouse.
+
+**Check the server's rules first.** Many servers ban automated mining. This mod does nothing to hide itself, and "Humanized camera" is only for looks.
+
+## Download
+
+Get `auto-area-miner-1.0.0.zip` from [Releases](https://github.com/XylexSki/donut-area-miner/releases/latest). Unzip it and put the `.jar` in your `mods` folder together with [Fabric API](https://modrinth.com/mod/fabric-api) for 1.21.11, on Fabric Loader 0.19.0 or newer.
+
+## Build and run
+
+You need JDK 21. Nothing else has to be installed.
+
+```bash
+./gradlew build
+```
+
+The mod is `build/libs/auto-area-miner-1.0.0.jar`.
+
+To try it in a development client:
+
+```bash
+./gradlew runClient
+```
+
+## Use
+
+1. Hold your mining tool.
+2. Press **K** to start or stop. The area is centred on where you stand.
+3. Press **Right Shift** for the settings.
+
+Both keys can be changed in the settings menu or in Controls. Settings are saved in `config/auto-area-miner.json`.
+
+In the menu: click a name to change it, click a number to type it, drag the sliders, scroll to see more, click a panel title to fold it. By keyboard: Tab moves, Enter opens or toggles, left and right adjust, Shift with left and right moves the lower end of a range.
+
+## How it works
+
+Every tick does one thing, in this order: safety checks, item moves, shop, home, mining, sealing fluids, walking. Mining, walking and placing press your normal controls, so vanilla code sends every action. The mod never edits the world or builds block packets itself.
+
+| Package | Job |
+|---|---|
+| `AutoAreaMiner` | Start-up, keybinds, events |
+| `Automation`, `Safety` | Main loop, pause and stop rules |
+| `config` | All settings, validation, saving |
+| `world` | Simplified view of nearby blocks |
+| `mining` | 3x3 shape and target choice |
+| `nav` | Path search and walking |
+| `camera` | Turning |
+| `action` | Keys, block placing, item moves |
+| `command` | Shop, home, prices, webhook |
+| `gui` | Menu, status text, outlines |
+
+```text
+.gitignore
+LICENSE
+README.md
+build.gradle
+gradle.properties
+gradle/wrapper/gradle-wrapper.jar
+gradle/wrapper/gradle-wrapper.properties
+gradlew
+gradlew.bat
+settings.gradle
+src/gametest/java/dev/areaminer/test/FakeServer.java
+src/gametest/java/dev/areaminer/test/InGameTest.java
+src/gametest/resources/fabric.mod.json
+src/main/java/dev/areaminer/AutoAreaMiner.java
+src/main/java/dev/areaminer/Automation.java
+src/main/java/dev/areaminer/Safety.java
+src/main/java/dev/areaminer/action/InventoryMover.java
+src/main/java/dev/areaminer/action/Keys.java
+src/main/java/dev/areaminer/action/Placer.java
+src/main/java/dev/areaminer/camera/CameraController.java
+src/main/java/dev/areaminer/camera/CameraMotion.java
+src/main/java/dev/areaminer/command/Home.java
+src/main/java/dev/areaminer/command/Prices.java
+src/main/java/dev/areaminer/command/PurchaseGuard.java
+src/main/java/dev/areaminer/command/Shop.java
+src/main/java/dev/areaminer/command/Webhook.java
+src/main/java/dev/areaminer/config/Config.java
+src/main/java/dev/areaminer/config/Setting.java
+src/main/java/dev/areaminer/gui/ClickGui.java
+src/main/java/dev/areaminer/gui/Overlay.java
+src/main/java/dev/areaminer/gui/Row.java
+src/main/java/dev/areaminer/mining/MiningPattern.java
+src/main/java/dev/areaminer/mining/Target.java
+src/main/java/dev/areaminer/mining/TargetSelector.java
+src/main/java/dev/areaminer/nav/PathSearch.java
+src/main/java/dev/areaminer/nav/Walker.java
+src/main/java/dev/areaminer/world/Area.java
+src/main/java/dev/areaminer/world/Cell.java
+src/main/java/dev/areaminer/world/Grid.java
+src/main/java/dev/areaminer/world/WorldGrid.java
+src/main/resources/assets/autoareaminer/lang/en_us.json
+src/main/resources/fabric.mod.json
+src/test/java/dev/areaminer/CameraMotionTest.java
+src/test/java/dev/areaminer/ConfigTest.java
+src/test/java/dev/areaminer/MiningTest.java
+src/test/java/dev/areaminer/PathSearchTest.java
+src/test/java/dev/areaminer/RulesTest.java
+src/test/java/dev/areaminer/TestGrid.java
+```
+
+## Assumptions
+
+- **3x3 tool.** Vanilla has no such tool. The mod breaks one block the normal way and expects the server or item to clear the other eight. If nothing else breaks, it carries on with the blocks that are left, or you can choose Single block.
+- **3x3 edges.** The server decides what breaks, so up to one extra block past the edge of the area can go.
+- **Screenshots.** All options in the 12 screenshots are included. `Webhook`, `Buy limit`, `Home slot` and `Debug` had no description there, so their behaviour is a best guess. Slider limits that were not written down are estimates. Options from other modules (Freelook, Freecam, Break Reset) are left out.
+- **DonutSMP commands.** Defaults follow a community wiki summary, not official documentation, and were not tried on the live server: `/ah name`, `/orders name`, `/sethome` without a slot. `/shop` is a guess. Every command can be changed.
+- **Server menus.** Their layout is unknown. The mod looks only for the wanted item with a readable price in its description, and a button whose name matches the confirm pattern.
+
+## Shop safeguards
+
+Off by default. When on:
+
+- Your inventory is checked first. A command is sent only when a wanted item is below its amount.
+- `Open menu only` (default) never clicks. `Find listing` picks the cheapest offer per item within the buy limit.
+- `Ask before buying` (default) shows the exact item and price and waits for your click.
+- The offer is read again right before the click. If it changed, nothing is bought.
+- Unclear prices such as `$1.200` are refused. If several prices are shown, the highest counts.
+- Tries, cooldown and buy limit cap the total. If a purchase cannot be verified, the shop stays off until the next start.
+- `/orders` only opens the menu.
+
+An offer is matched by item type only, so read the enchantments yourself before you confirm a tool.
+
+## Limits
+
+- Pathfinding is simple: straight steps, one-block climbs, small drops, bridges and single steps. No swimming, ladders, parkour or pillaring up.
+- Full-cube blocks only. A block hidden behind vines, grass or torches is skipped.
+- Targets touching lava or water are sealed or skipped, never mined open.
+- When something cannot be reached safely, mining stops and tells you how many blocks are left.
+
+## Settings
+
+### Mining
+
+| Setting | Default | Allowed | What it does |
+|---|---|---|---|
+| Tool mode | 3x3 tool | 3x3 tool, Single block | 3x3 tool: break one block and let the server or item clear the other eight. Single block: break every block one by one. |
+| 3x3 plane | Block face | Block face, Look direction | What the 3x3 lines up with: the block face you hit, or the direction you look. Change it if the wrong layer breaks. |
+| 3x3 update wait | 4 | 0 to 20 | Ticks to wait after a break so the server can remove the other blocks before the next target is picked. Raise it on high ping. |
+| Area radius | 5 | 1 to 24 | Blocks out from where you started, on each side. The mod never walks outside this area. |
+| Area up | 2 | 0 to 16 | Blocks above your starting feet level to mine. |
+| Area down | 0 | 0 to 16 | Blocks below your starting feet level to mine. At 0 the floor is left alone. |
+| Target priority | Nearest | Nearest, Top down, Least turning | Which block comes next once the 3x3 in front of you is clear. |
+| Show area | on | on, off | Outline the mining area, the current target and the walking path. |
+| Debug | off | on, off | Show extra details on screen and write state changes to the game log. |
+
+### Blocks
+
+| Setting | Default | Allowed | What it does |
+|---|---|---|---|
+| Target blocks | minecraft:stone, minecraft:deepslate, minecraft:cobblestone, minecraft:cobbled_deepslate, minecraft:granite, minecraft:diorite, minecraft:andesite, minecraft:tuff, minecraft:netherrack | block ids, comma separated | Blocks to mine. Full cubes only. Support blocks placed by the mod are never mined again. |
+| Support | Deepslate | Auto, Deepslate, Cobbled Deepslate, Cobblestone, Stone, Netherrack, Dirt | Choose the block used for bridges, steps and fluid seals. Auto uses common full blocks you already carry. |
+| Place delay | 3 - 12 | 0 to 20 (min, max) | Total ticks between placements, sampled once per placement in the selected range. No fixed delay is added. Equal endpoints give a fixed delay; placement confirmations still apply. |
+| Seal fluids | on | on, off | Place a support block into open lava or water that touches a target. Hidden pockets are never opened, so blocks around them are skipped. |
+
+### Navigation
+
+| Setting | Default | Allowed | What it does |
+|---|---|---|---|
+| Auto move | on | on, off | Walk to the next reachable block inside the area. When off, only blocks within reach are mined. |
+| Bridges and steps | on | on, off | Place support blocks to cross gaps or climb two-high ledges. |
+| Max drop | 1 | 0 to 3 | Highest ledge to walk down. A drop above 1 may leave no way back up. |
+| Hazard distance | 1 | 0 to 3 | Blocks to stay away from lava, fire, cactus and other harmful blocks while walking. |
+| Sneak at ledges | on | on, off | Sneak next to drops so you cannot slip off. |
+| Input wait | 2 | 0 to 2 | Seconds. Pause while any player input is held, then wait this long after release before resuming. Zero resumes right after release; menus opened by the mod recover on their own. Menus you open stay paused until closed. |
+| Stop at health | 10 | 0 to 20 | Stop when health is at or below this. 20 is full health, 2 is one heart. 0 turns it off. |
+
+### Camera
+
+| Setting | Default | Allowed | What it does |
+|---|---|---|---|
+| Interpolation Camera | on | on, off | Smooth camera: draw each turn across every frame and slow down near the target, instead of jumping 20 times a second. |
+| Aim speed | 1.7 - 27.77 | 1 to 90 (min, max) | Camera speed in degrees per tick (20 ticks a second), 1 to 90. It caps yaw and pitch together. Set both endpoints equal for a fixed speed. |
+| Vary Aim Speed | on | on, off | Smoothly change speed within the Aim speed range during a turn. When off, one speed is picked per turn. Equal endpoints give a fixed speed. Turns shorter than one tick still snap. |
+| Humanized camera | off | on, off | Add a slight curve and small timing changes to each turn. For looks only: it does not hide automation from a server. |
+| Humanize amount | 40 | 0 to 100 | Percent. Higher means wider curves and longer pauses before a turn. Every turn still ends on its target. |
+
+### Inventory
+
+| Setting | Default | Allowed | What it does |
+|---|---|---|---|
+| Open inv. wait | 200 - 450 | 0 to 1000 (min, max) | Milliseconds. Wait once after opening an inventory menu, sampled in this range. Inventory speed controls later clicks. Drag either endpoint or type minimum, maximum. |
+| Inventory speed | 300 - 900 | 0 to 1000 (min, max) | Milliseconds. Wait between automated inventory actions, sampled in this range. Open inventory wait is not added to it. Server confirmations still apply. |
+| Click swaps | off | on, off | Move stacks with left-click pickup, destination click, then return any displaced stack before closing. Turn off to use hotbar-key swaps. |
+| Replace tool | on | on, off | When the tool is missing or worn out, switch to another of the same item from your inventory. |
+| Tool durability | 10 | 1 to 500 | Treat the tool as used up at or below this many uses left, so it never breaks. |
+| Free slots | 1 | 0 to 9 | Needs at least this many empty slots to keep mining. 0 ignores a full inventory. |
+| On problem | Pause | Pause, Stop | What to do when the tool is gone or the inventory is full. Pause carries on by itself once you fix it. |
+
+### Home
+
+| Setting | Default | Allowed | What it does |
+|---|---|---|---|
+| Use home | off | on, off | Save safe layer checkpoints for recovery. WARNING: saving deletes and replaces the home in the slot below, without asking. |
+| Return with | /home | /home, /tp | /home for servers with homes such as DonutSMP. /tp remembers coordinates instead and needs permission to teleport. |
+| Home slot | 3 | 1 to 10 | The home that checkpoints overwrite. |
+| Command delay (s) | 1.3 - 2 | 0.5 to 2 (min, max) | Seconds. Random wait for home and tp commands. Saving sends delete, waits, then sets without confirmation. Returning sends the command once and waits. Shop commands use their own 0.5-second gap. |
+| Delete home | /delhome %slot% | a / command | Command to send. %slot% becomes the home slot. |
+| Set home | /sethome | a / command | Command to send. On DonutSMP this fills the next free slot, so slots below yours must be in use. Elsewhere try /sethome %slot%. |
+| Go home | /home %slot% | a / command | Command to send. %slot% becomes the home slot. |
+| Teleport | /tp %x% %y% %z% | a / command | Command to send. Used when Return with is /tp. |
+
+### Shop Commands
+
+| Setting | Default | Allowed | What it does |
+|---|---|---|---|
+| Shop commands | off | on, off | Allow /ah, /shop or /orders when a wanted item runs low. Off means no shop command is ever sent. |
+| Wanted items | (empty) | item=amount, comma separated | Items to keep in stock, such as deepslate=64. A purchase is only considered when you carry fewer than this. |
+| Buy from | Auction house | Auction house, Shop, Orders | Which command to use. Orders only ever opens the menu, because clicking there can hand over your items. |
+| Shop mode | Open menu only | Open menu only, Find listing | Open menu only: you do the buying. Find listing: the mod picks the best listing within the buy limit. |
+| Ask before buying | on | on, off | Show the item and price with a Buy button before anything is clicked. Turn off to let the mod spend money on its own. |
+| Buy limit | 670000 | 0 to 2000000 | Highest price for one purchase. Listings without a readable price are never bought. |
+| Tries per session | 3 | 1 to 20 | Shop commands allowed from Start to Stop, whether or not they succeed. Most you can spend is this times the buy limit. |
+| Shop cooldown (s) | 30 | 5 to 600 | Seconds between shop commands. |
+| Auction command | /ah %item% | a / command | Command to send. %item% becomes the item name. |
+| Shop command | /shop | a / command | Command to send. %item% becomes the item name. |
+| Orders command | /orders %item% | a / command | Command to send. %item% becomes the item name. |
+| Price pattern | \$\s?(\d[\d,]*(?:\.\d+)?)([KMBkmb])? | regex with 1 or 2 groups | How prices look in item descriptions. Group 1 is the number, group 2 an optional K, M or B. |
+| Confirm button | (?i)\b(confirm\|accept)\b | regex | Name of the button in the server's own confirmation menu, if it has one. |
+
+### Alerts
+
+| Setting | Default | Allowed | What it does |
+|---|---|---|---|
+| Webhook | (empty) | empty or https:// address | Optional Discord webhook that gets a short message when mining stops or something is bought. No name or position is sent. |
+
+### GUI
+
+| Setting | Default | Allowed | What it does |
+|---|---|---|---|
+| Panel width | 145 | 110 to 240 | Width of each settings panel. |
+| Text size | 90 | 70 to 130 | Percent. Size of the text in this menu. |
+| Shadows | on | on, off | Draw a shadow behind each panel. |
+| Animations | on | on, off | Slide switches instead of flipping them at once. |
+| Accent | White | White, Cyan, Green, Purple, Orange | Highlight colour in the menu, status text and outline. |
+
+## Tests
+
+Logic tests (3x3 orientation, target choice, cave edge cases, pause rules, settings, prices, purchase limits):
+
+```bash
+./gradlew test
+```
+
+In-game tests. This opens a real client, builds a test world and plays it, with a stand-in for the server's 3x3 tool, `/ah` and homes:
+
+```bash
+./gradlew runClientGameTest
+```
+
+### Check by hand on your server
+
+- [ ] One hit with your tool clears the 3x3 the mod expects. If the wrong layer breaks, change `3x3 plane`.
+- [ ] Blocks do not come back after mining. If they do, raise `3x3 update wait`.
+- [ ] Pressing any movement key pauses at once.
+- [ ] `/sethome` and `/home` use the slot you picked, before you turn on `Use home`.
+- [ ] The Buy button shows the right item and price, with `Ask before buying` on.
+
+## License
+
+MIT, see `LICENSE`. No third-party code is included. The Gradle wrapper files come from the Gradle project (Apache 2.0).

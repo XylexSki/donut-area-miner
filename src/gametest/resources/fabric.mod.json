@@ -1,0 +1,18 @@
+{
+	"schemaVersion": 1,
+	"id": "autoareaminer-test",
+	"version": "1.0.0",
+	"name": "Auto Area Miner tests",
+	"environment": "*",
+	"entrypoints": {
+		"main": [
+			"dev.areaminer.test.FakeServer"
+		],
+		"fabric-client-gametest": [
+			"dev.areaminer.test.InGameTest"
+		]
+	},
+	"depends": {
+		"autoareaminer": "*"
+	}
+}

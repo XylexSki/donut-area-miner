@@ -1,0 +1,490 @@
+package dev.areaminer;
+
+import dev.areaminer.Safety.Action;
+import dev.areaminer.Safety.Snapshot;
+import dev.areaminer.Safety.Verdict;
+import dev.areaminer.action.InventoryMover;
+import dev.areaminer.action.Keys;
+import dev.areaminer.action.Placer;
+import dev.areaminer.camera.CameraController;
+import dev.areaminer.command.Home;
+import dev.areaminer.command.Shop;
+import dev.areaminer.command.Webhook;
+import dev.areaminer.config.Config;
+import dev.areaminer.config.Setting;
+import dev.areaminer.mining.Target;
+import dev.areaminer.mining.TargetSelector;
+import dev.areaminer.nav.PathSearch;
+import dev.areaminer.nav.Walker;
+import dev.areaminer.world.Area;
+import dev.areaminer.world.Cell;
+import dev.areaminer.world.Grid;
+import dev.areaminer.world.WorldGrid;
+import java.util.HashMap;
+import java.util.Map;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.network.chat.Component;
+import net.minecraft.util.Util;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
+
+/** The main loop. Runs once per client tick and does at most one thing at a time. */
+public final class Automation {
+	private static final long SEARCH_NANOS = 3_000_000;
+	private static final int SKIP_TICKS = 200;
+	private static final int MAX_REBREAKS = 5;
+	private static final int MAX_BLOCKED = 6;
+	private static final int MAX_AIM_TICKS = 20;
+	private static final int MAX_RETRIES = 2;
+
+	private final CameraController camera = new CameraController();
+	private final InventoryMover mover = new InventoryMover();
+	private final Placer placer = new Placer(camera, mover);
+	private final Walker walker = new Walker(camera, placer);
+	private final Home home = new Home();
+	private final Shop shop = new Shop();
+
+	private boolean running;
+	private String status = "";
+	private ClientLevel level;
+	private BlockPos anchor;
+	private Item toolItem;
+	private int toolSlot;
+	private long lastInput;
+	private int revision;
+	private int ticks;
+	private int screenCooldown;
+
+	private Target target;
+	private int aimTicks;
+	private int mineTicks;
+	private int settle;
+	private BlockPos seal;
+	private PathSearch search;
+	private int blockedPaths;
+	private int retries;
+	private int mined;
+	/** Position to the tick when it may be tried again. */
+	private final Map<BlockPos, Integer> skipped = new HashMap<>();
+	private final Map<BlockPos, Integer> breakCounts = new HashMap<>();
+
+	public boolean running() {
+		return running;
+	}
+
+	public String status() {
+		return status;
+	}
+
+	public String shopNote() {
+		return shop.note();
+	}
+
+	public int mined() {
+		return mined;
+	}
+
+	public Target target() {
+		return target;
+	}
+
+	public Walker walker() {
+		return walker;
+	}
+
+	/** The area being mined, or the one that Start would use. */
+	public Area area(LocalPlayer player) {
+		return Area.around(running ? anchor : Walker.feet(player), Config.RADIUS.asInt(), Config.UP.asInt(), Config.DOWN.asInt());
+	}
+
+	public void toggle(Minecraft mc) {
+		if (running) {
+			stop(mc, "Stopped", false);
+		} else {
+			start(mc);
+		}
+	}
+
+	public void start(Minecraft mc) {
+		if (mc.player == null || running) {
+			return;
+		}
+		ItemStack tool = mc.player.getMainHandItem();
+		if (!tool.has(DataComponents.TOOL)) {
+			tell(mc, "Hold your mining tool first");
+			return;
+		}
+		running = true;
+		level = mc.level;
+		anchor = Walker.feet(mc.player).immutable();
+		toolItem = tool.getItem();
+		toolSlot = mc.player.getInventory().getSelectedSlot();
+		lastInput = Util.getMillis() - 60_000;
+		ticks = 0;
+		mined = 0;
+		blockedPaths = 0;
+		retries = 0;
+		skipped.clear();
+		breakCounts.clear();
+		placer.reset();
+		home.reset();
+		shop.reset();
+		// Take the current view as the baseline, so starting does not count as player input.
+		camera.beginTick(mc.player);
+		camera.takePlayerMoved();
+		forgetPlan();
+		setStatus("Starting");
+		tell(mc, "On");
+	}
+
+	/** @param alert true when the mod stopped by itself, which also goes to the webhook */
+	public void stop(Minecraft mc, String reason, boolean alert) {
+		if (!running) {
+			return;
+		}
+		running = false;
+		forgetPlan();
+		camera.release();
+		if (mc.player != null) {
+			mover.cancel(mc);
+			shop.cancel(mc);
+		}
+		Keys.apply(mc);
+		setStatus(reason);
+		tell(mc, "Off: " + reason);
+		if (alert) {
+			Webhook.send("stopped, " + reason + " (" + mined + " blocks hit)");
+		}
+	}
+
+	public void frame(Minecraft mc, float partialTick) {
+		if (running && mc.player != null && mc.screen == null) {
+			camera.frame(mc.player, partialTick);
+		}
+	}
+
+	public void tick(Minecraft mc) {
+		if (!running) {
+			return;
+		}
+		if (mc.player == null || mc.level != level) {
+			stop(mc, "World changed", true);
+			return;
+		}
+		ticks++;
+		camera.beginTick(mc.player);
+		try {
+			run(mc, mc.player);
+		} finally {
+			Keys.apply(mc);
+		}
+	}
+
+	private void run(Minecraft mc, LocalPlayer player) {
+		long now = Util.getMillis();
+		boolean ownMenu = mover.busy() || shop.busy();
+		screenCooldown = mc.screen != null ? 2 : Math.max(0, screenCooldown - 1);
+		placer.tickCooldown();
+		if (Setting.revision != revision) {
+			revision = Setting.revision;
+			forgetPlan();
+		}
+		boolean turned = camera.takePlayerMoved();
+		if (mc.screen == null && (turned || Keys.playerInput(mc))) {
+			lastInput = now;
+		}
+
+		int tool = findTool(player.getInventory());
+		boolean toolReady = Inventory.isHotbarSlot(tool) || tool >= 0 && Config.SWAP_TOOL.get();
+		Safety.Limits limits = new Safety.Limits(Config.MIN_HEALTH.get(), Config.INPUT_WAIT.get(), Config.FREE_SLOTS.asInt(), Config.ON_PROBLEM.get());
+		Snapshot state = new Snapshot(player.isAlive(), player.getHealth(), player.isInLava(), mc.screen != null && !ownMenu,
+				mc.screen != null || mc.mouseHandler.isMouseGrabbed(), now - lastInput, true, Integer.MAX_VALUE);
+		if (halted(mc, Safety.check(state, limits))) {
+			return;
+		}
+		if (mover.tick(mc)) {
+			setStatus("Moving items");
+			return;
+		}
+		if (shop.tick(mc)) {
+			setStatus(shop.note());
+			return;
+		}
+		if (mc.screen != null) {
+			return; // a menu we just closed is still going away
+		}
+
+		BlockPos feet = Walker.feet(player);
+		boolean inside = area(player).inflate(2).contains(feet);
+		if (home.tick(mc, inside)) {
+			setStatus("Waiting for home command");
+			return;
+		}
+		if (!inside) {
+			forgetPlan();
+			if (!Config.USE_HOME.get() || !home.goBack(mc)) {
+				stop(mc, "Left the mining area", true);
+			}
+			return;
+		}
+		// Shopping comes before the tool check, because it may be what brings a new tool.
+		if (shop.maybeStart(mc)) {
+			forgetPlan();
+			return;
+		}
+		state = new Snapshot(true, player.getHealth(), false, false, true, now - lastInput, toolReady, freeSlots(player.getInventory()));
+		if (halted(mc, Safety.check(state, limits))) {
+			return;
+		}
+		if (!Inventory.isHotbarSlot(tool)) {
+			mover.start(mc, tool, toolSlot);
+			return;
+		}
+		toolSlot = tool;
+		work(mc, player, feet);
+	}
+
+	private void work(Minecraft mc, LocalPlayer player, BlockPos feet) {
+		Grid grid = new WorldGrid(level, player.getInventory().getItem(toolSlot), this::leaveAlone);
+		double reach = player.blockInteractionRange() - 0.1;
+		TargetSelector selector = new TargetSelector(grid, area(player), reach, Config.TOOL_MODE.get(), Config.PLANE.get(), Config.PRIORITY.get());
+
+		if (target != null && grid.at(target.pos()) != Cell.MINE) {
+			finishBreak(target.pos());
+		}
+		if (settle > 0) {
+			settle--;
+			return;
+		}
+		if (seal != null) {
+			sealFluid(mc, grid);
+			return;
+		}
+		Vec3 eye = player.getEyePosition();
+		if (player.onGround()) {
+			if (Config.USE_HOME.get() && !PathSearch.dangerous(grid, feet, Math.max(1, Config.HAZARD.asInt()))) {
+				home.checkpoint(mc, feet);
+			}
+			if (target != null) {
+				target = selector.look(eye, target.pos(), target.face().getOpposite());
+				if (target != null && !selector.safe(eye, feet, target)) {
+					target = null;
+				}
+			}
+			if (target == null) {
+				target = selector.select(eye, feet, Direction.getApproximateNearest(player.getViewVector(1)));
+				aimTicks = 0;
+				mineTicks = 0;
+			}
+			if (target != null) {
+				walker.cancel();
+				search = null;
+				mine(mc, player);
+				return;
+			}
+			seal = Config.SEAL.get() && Placer.hasSupport(player.getInventory()) ? findSeal(player, grid, reach) : null;
+			if (seal != null) {
+				return;
+			}
+		}
+		if (!Config.MOVE.get()) {
+			stop(mc, "Nothing left in reach", true);
+			return;
+		}
+		walk(mc, player, grid, selector, feet);
+	}
+
+	private void mine(Minecraft mc, LocalPlayer player) {
+		setStatus("Mining");
+		if (player.getInventory().getSelectedSlot() != toolSlot) {
+			player.getInventory().setSelectedSlot(toolSlot);
+		}
+		boolean aimed = camera.aimAt(player, target.point());
+		boolean onTarget = player.pick(player.blockInteractionRange(), 1, false) instanceof BlockHitResult hit
+				&& hit.getType() == HitResult.Type.BLOCK && hit.getBlockPos().equals(target.pos()) && hit.getDirection() == target.face();
+		if (onTarget && screenCooldown == 0) {
+			Keys.hold(mc.options.keyAttack);
+			mineTicks++;
+		} else if (aimed) {
+			aimTicks++; // looking straight at it, yet something is in the way
+		}
+		float progress = level.getBlockState(target.pos()).getDestroyProgress(player, level, target.pos());
+		if (aimTicks > MAX_AIM_TICKS || mineTicks > 40 + 1.5 / Math.max(progress, 0.001)) {
+			AutoAreaMiner.debug("Giving up on {} (aim {}, mine {})", target.pos(), aimTicks, mineTicks);
+			skipped.put(target.pos(), ticks + SKIP_TICKS);
+			target = null;
+		}
+	}
+
+	private void finishBreak(BlockPos pos) {
+		target = null;
+		mined++;
+		settle = Config.TOOL_MODE.get() == Config.ToolMode.AREA_3X3 ? Config.SETTLE.asInt() : 0;
+		// Blocks that keep coming back mean a protected area or a generator.
+		if (breakCounts.merge(pos, 1, Integer::sum) >= MAX_REBREAKS) {
+			skipped.put(pos, Integer.MAX_VALUE);
+		}
+	}
+
+	private void sealFluid(Minecraft mc, Grid grid) {
+		setStatus("Sealing fluid");
+		Placer.Result result = placer.tick(mc, grid, seal, toolSlot, false);
+		if (result == Placer.Result.FAILED) {
+			skipped.put(seal, ticks + SKIP_TICKS);
+		}
+		if (result != Placer.Result.WORKING) {
+			seal = null;
+		}
+	}
+
+	/** The nearest fluid in reach that keeps a target from being mined. */
+	private BlockPos findSeal(LocalPlayer player, Grid grid, double reach) {
+		Area area = area(player);
+		int r = (int) Math.ceil(reach);
+		BlockPos eye = BlockPos.containing(player.getEyePosition());
+		BlockPos best = null;
+		for (BlockPos pos : BlockPos.betweenClosed(eye.offset(-r, -r, -r), eye.offset(r, r, r))) {
+			if (!grid.at(pos).fluid() || leaveAlone(pos) || best != null && pos.distSqr(eye) >= best.distSqr(eye)) {
+				continue;
+			}
+			for (Direction side : Direction.values()) {
+				BlockPos next = pos.relative(side);
+				if (side != Direction.UP && area.contains(next) && grid.at(next) == Cell.MINE && placer.findFace(player, pos) != null) {
+					best = pos.immutable();
+					break;
+				}
+			}
+		}
+		return best;
+	}
+
+	private void walk(Minecraft mc, LocalPlayer player, Grid grid, TargetSelector selector, BlockPos feet) {
+		if (walker.active()) {
+			setStatus("Walking");
+			switch (walker.tick(mc, grid, toolSlot)) {
+				case BLOCKED -> {
+					skipped.put(walker.next(), ticks + SKIP_TICKS);
+					walker.cancel();
+					if (++blockedPaths >= MAX_BLOCKED) {
+						stop(mc, "Stuck, no safe way forward", true);
+					}
+				}
+				case ARRIVED -> walker.cancel();
+				case WALKING -> {
+				}
+			}
+			return;
+		}
+		if (!player.onGround()) {
+			return;
+		}
+		setStatus("Looking for blocks");
+		if (search == null) {
+			boolean canPlace = Config.BRIDGE.get() && Placer.hasSupport(player.getInventory());
+			search = new PathSearch(selector, feet, new PathSearch.Rules(Config.MAX_DROP.asInt(), Config.HAZARD.asInt(), canPlace,
+					player.getEyeHeight(), this::leaveAlone));
+		}
+		PathSearch.State state = search.advance(SEARCH_NANOS);
+		int remaining = search.remaining();
+		switch (state) {
+			case RUNNING -> {
+			}
+			case FOUND -> {
+				if (search.path().isEmpty()) {
+					// The search says it is visible from here but aiming disagrees, so leave it for now.
+					skipped.put(search.target().pos(), ticks + SKIP_TICKS);
+				} else {
+					AutoAreaMiner.debug("Path of {} steps to reach {}", search.path().size(), search.target().pos());
+					walker.start(search.path());
+				}
+				search = null;
+			}
+			case NONE -> {
+				search = null;
+				// Give blocks that failed earlier another chance before calling it done.
+				if (retries < MAX_RETRIES && skipped.values().removeIf(until -> until != Integer.MAX_VALUE)) {
+					retries++;
+					return;
+				}
+				int left = remaining + (int) skipped.values().stream().filter(until -> until > ticks).count();
+				stop(mc, left == 0 ? "Area finished" : "Finished, " + left + " blocks not safely reachable", true);
+			}
+		}
+	}
+
+	private boolean leaveAlone(BlockPos pos) {
+		return placer.isOwn(pos) || skipped.getOrDefault(pos, -1) > ticks;
+	}
+
+	private boolean halted(Minecraft mc, Verdict verdict) {
+		if (verdict.action() == Action.RUN) {
+			return false;
+		}
+		if (verdict.action() == Action.STOP) {
+			stop(mc, verdict.reason(), true);
+		} else {
+			setStatus("Paused: " + verdict.reason());
+			camera.release();
+			forgetPlan();
+		}
+		return true;
+	}
+
+	private void forgetPlan() {
+		target = null;
+		seal = null;
+		search = null;
+		settle = 0;
+		walker.cancel();
+	}
+
+	/** The slot of a usable tool: the usual one first, then hotbar, then backpack. -1 when there is none. */
+	private int findTool(Inventory inventory) {
+		if (usable(inventory.getItem(toolSlot))) {
+			return toolSlot;
+		}
+		if (Config.SWAP_TOOL.get()) {
+			for (int i = 0; i < Inventory.INVENTORY_SIZE; i++) {
+				if (usable(inventory.getItem(i))) {
+					return i;
+				}
+			}
+		}
+		return -1;
+	}
+
+	private boolean usable(ItemStack stack) {
+		return stack.is(toolItem)
+				&& (!stack.isDamageableItem() || stack.getMaxDamage() - stack.getDamageValue() > Config.MIN_DURABILITY.get());
+	}
+
+	private static int freeSlots(Inventory inventory) {
+		int free = 0;
+		for (int i = 0; i < Inventory.INVENTORY_SIZE; i++) {
+			free += inventory.getItem(i).isEmpty() ? 1 : 0;
+		}
+		return free;
+	}
+
+	private void setStatus(String next) {
+		if (!next.equals(status)) {
+			AutoAreaMiner.debug("{}", next);
+			status = next;
+		}
+	}
+
+	private static void tell(Minecraft mc, String message) {
+		if (mc.player != null) {
+			mc.player.displayClientMessage(Component.literal("Auto Area Miner: " + message), true);
+		}
+	}
+}
