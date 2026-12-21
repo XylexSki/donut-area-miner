@@ -19,12 +19,23 @@ public final class Walker {
 	public enum Result { WALKING, ARRIVED, BLOCKED }
 
 	private static final int STUCK_TICKS = 40;
+	private static final int LOOK_AHEAD = 6;
+	/** Blocks to either side. The player must stay in the column of the lane. */
+	private static final double SWAY = 0.15;
+	/** How hard to steer back to the middle. Tuned together with SWAY to stay within 0.35 blocks. */
+	private static final double PULL = 3;
 	/** How far the current speed carries during a one-block fall, as a number of ticks at that speed. */
 	private static final int SLIDE_TICKS = 6;
 
 	private final CameraController camera;
 	private final Placer placer;
 	private List<Step> path = List.of();
+	private Vec3 look;
+	private int ticks;
+	/** Where the view rests while walking. */
+	private boolean resting;
+	private float restYaw;
+	private float restPitch;
 	private int index;
 	private double closest;
 	private int stuck;
@@ -36,8 +47,11 @@ public final class Walker {
 		this.placer = placer;
 	}
 
-	public void start(List<Step> path) {
+	/** @param look what to face at the end of the path, or null */
+	public void start(List<Step> path, Vec3 look) {
 		this.path = path;
+		this.look = look;
+		resting = false;
 		index = 0;
 		resetProgress();
 	}
@@ -63,9 +77,13 @@ public final class Walker {
 
 	public Result tick(Minecraft mc, Grid grid, int toolSlot) {
 		LocalPlayer player = mc.player;
+		BlockPos feet = feet(player);
+		ticks++;
+		if (player.onGround() && !dropping) {
+			skipAhead(grid, player.position(), feet.getY());
+		}
 		Step step = path.get(index);
 		BlockPos pos = step.pos();
-		BlockPos feet = feet(player);
 		if (step.place() != null && !grid.at(step.place()).floor()) {
 			resetProgress();
 			return placer.tick(mc, grid, step.place(), toolSlot, true) == Placer.Result.FAILED ? Result.BLOCKED : Result.WALKING;
@@ -87,14 +105,111 @@ public final class Walker {
 			return Result.BLOCKED;
 		}
 		dropping = feet.getY() > pos.getY() || dropping && !player.onGround();
-		float yaw = (float) (Mth.atan2(delta.z, delta.x) * Mth.RAD_TO_DEG) - 90;
-		boolean facing = Math.abs(Mth.wrapDegrees(yaw - player.getYRot())) < 25;
+		boolean ledge = nearLedge(grid, feet);
+		if (dropping || ledge || pos.getY() != feet.getY()) {
+			careful(mc, player, feet, pos, delta);
+		} else {
+			stroll(mc, player, grid, delta);
+		}
+		if (Config.SNEAK.get() && pos.getY() == feet.getY() && ledge) {
+			Keys.hold(mc.options.keyShift);
+		}
+		return Result.WALKING;
+	}
+
+	/** Goes for the furthest step that can be walked to in a straight line, so corners are cut like a player would. */
+	private void skipAhead(Grid grid, Vec3 from, int y) {
+		int furthest = index;
+		for (int i = index; i < path.size() && i <= index + LOOK_AHEAD; i++) {
+			Step step = path.get(i);
+			if (step.pos().getY() != y || step.place() != null) {
+				break;
+			}
+			if (i > index && straight(grid, from, Vec3.atBottomCenterOf(step.pos()))) {
+				furthest = i;
+			}
+		}
+		if (furthest > index) {
+			index = furthest;
+			resetProgress();
+		}
+	}
+
+	/** True when a player walking that line touches nothing, keeps ground under both feet and stays away from harm. */
+	private static boolean straight(Grid grid, Vec3 from, Vec3 to) {
+		int samples = Mth.ceil(from.distanceTo(to) / 0.4);
+		for (int s = 0; s <= samples; s++) {
+			Vec3 at = from.lerp(to, (double) s / Math.max(1, samples));
+			for (int corner = 0; corner < 4; corner++) {
+				BlockPos cell = BlockPos.containing(at.x + ((corner & 1) == 0 ? -0.29 : 0.29), to.y + 0.2, at.z + ((corner & 2) == 0 ? -0.29 : 0.29));
+				if (!grid.at(cell).passable() || !grid.at(cell.above()).passable() || !grid.at(cell.below()).floor()
+						|| PathSearch.dangerous(grid, cell, Config.HAZARD.asInt())) {
+					return false;
+				}
+			}
+		}
+		return true;
+	}
+
+	/** Open ground: weaves a little, looks further ahead than it walks and steers with the side keys. For looks only. */
+	private void stroll(Minecraft mc, LocalPlayer player, Grid grid, Vec3 delta) {
+		Vec3 side = new Vec3(-delta.z, 0, delta.x).normalize().scale(SWAY * Math.sin(ticks * 0.07));
+		Vec3 here = player.position();
+		Vec3 way = delta.add(side);
+		if (Math.min(Math.abs(delta.x), Math.abs(delta.z)) < 1 && Math.max(Math.abs(delta.x), Math.abs(delta.z)) > 0.5) {
+			// Almost in line, as in a lane: steer back to the middle at once. Otherwise the drift of many short walks adds up.
+			way = Math.abs(delta.x) > Math.abs(delta.z) ? new Vec3(Math.signum(delta.x) / PULL, 0, way.z) : new Vec3(way.x, 0, Math.signum(delta.z) / PULL);
+		}
+		if (!straight(grid, here, here.add(way)) || !straight(grid, here.add(way), here.add(delta))) {
+			way = delta;
+		}
+		float heading = yaw(way);
+		boolean arriving = look != null && path.size() - index <= 2;
+		Vec3 view = (arriving ? look : Vec3.atBottomCenterOf(path.get(Math.min(index + 2, path.size() - 1)).pos())).subtract(player.getEyePosition());
+		// A spot right at the feet gives no direction, and one far to the side would mean walking blind.
+		float gaze = view.horizontalDistance() < 1 ? player.getYRot() : yaw(view);
+		if (Math.abs(Mth.wrapDegrees(gaze - heading)) > 60) {
+			gaze = heading;
+		}
+		float drift = 3 * Mth.sin(ticks * 0.05F);
+		float nod = 1.5F * Mth.sin(ticks * 0.083F);
+		if (!resting) {
+			resting = true;
+			restYaw = player.getYRot() - drift;
+			restPitch = player.getXRot() - nod;
+		}
+		// Leave the view where it is until the way or the next block is clearly somewhere else.
+		if (Math.abs(Mth.wrapDegrees(gaze - restYaw)) > (arriving ? 25 : 12)) {
+			restYaw = gaze;
+		}
+		float pitch = arriving ? (float) -(Mth.atan2(view.y, view.horizontalDistance()) * Mth.RAD_TO_DEG) : level(restPitch);
+		if (Math.abs(pitch - restPitch) > (arriving ? 12 : 0)) {
+			restPitch = pitch;
+		}
+		camera.aim(player, restYaw + drift, restPitch + nod);
+		float turn = Mth.wrapDegrees(heading - player.getYRot());
+		if (Math.abs(turn) < 67.5) {
+			Keys.hold(mc.options.keyUp);
+		}
+		if (Math.abs(turn) > 22.5 && Math.abs(turn) < 112.5) {
+			Keys.hold(turn > 0 ? mc.options.keyRight : mc.options.keyLeft);
+		} else if (Math.abs(turn) >= 112.5) {
+			stuck = Math.max(0, stuck - 1); // still turning
+		}
+	}
+
+	/** Edges, climbs and drops: face the next block and take it straight. */
+	private void careful(Minecraft mc, LocalPlayer player, BlockPos feet, BlockPos pos, Vec3 delta) {
+		resting = false;
+		double distance = delta.horizontalDistance();
+		float heading = yaw(delta);
+		boolean facing = Math.abs(Mth.wrapDegrees(heading - player.getYRot())) < 25;
 		if (dropping && distance < 0.8 && (facing || !player.onGround())) {
 			land(mc, player, delta);
-			return Result.WALKING;
+			return;
 		}
 		if (distance > 0.05) {
-			camera.aim(player, yaw, 20);
+			camera.aim(player, heading, level(player.getXRot()));
 		}
 		if (facing) {
 			Keys.hold(mc.options.keyUp);
@@ -104,10 +219,15 @@ public final class Walker {
 		} else {
 			stuck = Math.max(0, stuck - 1); // still turning
 		}
-		if (Config.SNEAK.get() && pos.getY() == feet.getY() && nearLedge(grid, feet)) {
-			Keys.hold(mc.options.keyShift);
-		}
-		return Result.WALKING;
+	}
+
+	/** Keeps the height the player already looks at when it is a normal one, so the view does not dip between two blocks. */
+	private static float level(float pitch) {
+		return Mth.clamp(pitch, -8, 12);
+	}
+
+	private static float yaw(Vec3 way) {
+		return (float) (Mth.atan2(way.z, way.x) * Mth.RAD_TO_DEG) - 90;
 	}
 
 	/** Air hardly slows the player, so take the edge slowly and brake, or they fly past the landing block. Keeps the view still. */

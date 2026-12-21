@@ -13,7 +13,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 
-/** With a wooden axe in the main hand, left-click sets position 1 and right-click sets position 2. */
+/** With a wooden hoe in the main hand, left-click sets position 1 and right-click sets position 2. */
 public final class SelectionWand {
 	private static boolean useHeld;
 
@@ -49,7 +49,7 @@ public final class SelectionWand {
 	}
 
 	public static boolean holding(Player player) {
-		return !player.isSpectator() && player.getMainHandItem().is(Items.WOODEN_AXE);
+		return !player.isSpectator() && player.getMainHandItem().is(Items.WOODEN_HOE);
 	}
 
 	private static void set(Player player, int position, BlockPos pos) {

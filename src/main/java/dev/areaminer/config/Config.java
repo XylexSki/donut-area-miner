@@ -197,13 +197,15 @@ public final class Config {
 	public static final Choice<Plane> PLANE = add("Mining", new Choice<>("plane", "3x3 plane", Plane.FACE,
 			"What the 3x3 lines up with: the block face you hit, or the direction you look. Change it if the wrong layer breaks."));
 	public static final Num SETTLE = add("Mining", new Num("settle_ticks", "3x3 update wait", 4, 0, 20, 1,
-			"Ticks to wait after a break so the server can remove the other blocks before the next target is picked. Raise it on high ping."));
+			"Ticks to wait after a break so the server can remove the other blocks before the next target is picked. Your ping is added to it. Raise it if single blocks are hit that were about to go."));
 	public static final Choice<Pattern> PATTERN = add("Mining", new Choice<>("pattern", "Mining pattern", Pattern.LANES,
-			"Lanes: up one lane and down the next, layer by layer from the top. Nearest: always the closest block. Lanes needs Auto move and an area at least 2 high."));
+			"Lanes: up one lane and down the next, layer by layer from the top. Nearest: always the closest block. Lanes needs Auto move."));
+	public static final Num FLAT_DEPTH = add("Mining", new Num("flat_depth", "Flat area depth", 3, 1, 60, 1,
+			"How deep lanes go when the selection is 1 block high and you start on top of it. 3 is one full layer for a 3x3 tool. 1 mines only what you selected."));
 	public static final Choice<Priority> PRIORITY = add("Mining", new Choice<>("priority", "Target priority", Priority.NEAREST,
 			"Which block comes next once the 3x3 in front of you is clear. With lanes this only applies to blocks the lanes left behind."));
 	public static final Bool SHOW_AREA = add("Mining", new Bool("show_area", "Show area", true,
-			"Outline the selected area while you hold the wooden axe or mine, plus the current target and the walking path."));
+			"Outline the selected area while you hold the wooden hoe or mine, plus the current target and the walking path."));
 	public static final Bool DEBUG = add("Mining", new Bool("debug", "Debug", false,
 			"Show extra details on screen and write state changes to the game log."));
 

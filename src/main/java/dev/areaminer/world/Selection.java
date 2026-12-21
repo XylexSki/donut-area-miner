@@ -1,9 +1,11 @@
 package dev.areaminer.world;
 
+import dev.areaminer.config.Config;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.Level;
 
@@ -38,6 +40,9 @@ public final class Selection {
 			lines.add(position == 1 ? "Now right-click a block to set position 2." : "Now left-click a block to set position 1.");
 		} else {
 			lines.add("Selection complete: " + area + "." + (area.blocks() > MAX_BLOCKS ? " " + tooLarge() + "." : ""));
+			if (area.size(Direction.Axis.Y) == 1 && Config.PATTERN.get() == Config.Pattern.LANES && Config.FLAT_DEPTH.asInt() > 1) {
+				lines.add("It is 1 block high. Start on top of it to mine " + Config.FLAT_DEPTH.asInt() + " blocks deep.");
+			}
 		}
 		return lines;
 	}
@@ -58,7 +63,7 @@ public final class Selection {
 	/** Why this selection cannot be mined here, or null when it can. */
 	public String problem(ResourceKey<Level> in) {
 		if (world == null) {
-			return "Select an area with a wooden axe first";
+			return "Select an area with a wooden hoe first";
 		}
 		if (!in.equals(world)) {
 			return "Your selection is in another world";
@@ -76,7 +81,7 @@ public final class Selection {
 		corners[1] = null;
 	}
 
-	private static String tooLarge() {
+	public static String tooLarge() {
 		return String.format(Locale.ROOT, "Too large to mine, the limit is %,d blocks", MAX_BLOCKS);
 	}
 }

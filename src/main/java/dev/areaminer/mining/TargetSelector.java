@@ -29,14 +29,18 @@ public record TargetSelector(Grid grid, Area area, double reach, ToolMode mode, 
 			if (!within.contains(cursor) || grid.at(cursor) != Cell.MINE) {
 				continue;
 			}
-			Target target = look(eye, cursor.immutable(), facing);
-			if (target == null || !safe(eye, feet, target)) {
-				continue;
-			}
-			double score = score(eye, feet, facing, target, front);
-			if (score < bestScore) {
-				best = target;
-				bestScore = score;
+			// Hit from the side, a 3x3 around a block at feet level takes the floor with it. From above it does not.
+			boolean low = mode == ToolMode.AREA_3X3 && cursor.getY() == feet.getY() && facing != Direction.DOWN;
+			for (Direction from : low ? List.of(facing, Direction.DOWN) : List.of(facing)) {
+				Target target = look(eye, cursor.immutable(), from);
+				if (target == null || !safe(eye, feet, target)) {
+					continue;
+				}
+				double score = score(eye, feet, facing, target, front);
+				if (score < bestScore) {
+					best = target;
+					bestScore = score;
+				}
 			}
 		}
 		return best;

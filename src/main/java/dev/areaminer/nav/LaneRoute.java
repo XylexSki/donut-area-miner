@@ -21,8 +21,11 @@ import net.minecraft.world.phys.Vec3;
 public final class LaneRoute {
 	public enum Kind { MINE, WALK, PLACE, WAIT }
 
-	/** @param target the block to hit, only for MINE */
-	public record Move(Kind kind, BlockPos pos, Target target, String status) {
+	/**
+	 * @param target the block to hit, only for MINE
+	 * @param look the rock to face while walking there, or null
+	 */
+	public record Move(Kind kind, BlockPos pos, Target target, Vec3 look, String status) {
 	}
 
 	/** Stand on {@code feet}, look along {@code facing} and clear {@code slice}. */
@@ -34,6 +37,7 @@ public final class LaneRoute {
 	private static final int TOOL = 3;
 	private static final int MAX_MISSES = 8;
 	private static final int MAX_TRIES = 30;
+	private static final int PATIENCE = 20;
 	private static final int MAX_PLACES = 2;
 	private static final int STOPS_PER_TICK = 2000;
 
@@ -50,11 +54,16 @@ public final class LaneRoute {
 	private int step;
 	/** True once the lanes of this layer are finished or given up. */
 	private boolean over;
-	private boolean fromAbove;
+	/** True while the player still has to get down to the floor of this layer. */
+	private boolean descending;
 	private boolean broken;
+	/** Rows between the edge and the spot where this layer is opened. */
+	private int entry;
 	private int misses;
 	private int tries;
 	private int places;
+	/** Ticks left to see whether breaking the placed block opened the edge. */
+	private int patience = PATIENCE;
 
 	/** Starts at the corner nearest to {@code feet}, with lanes running the way the player looks. The area must be 2 or more high. */
 	public LaneRoute(Area area, BlockPos feet, Direction facing) {
@@ -87,7 +96,7 @@ public final class LaneRoute {
 		Stop stop = stop();
 		for (int i = 0; stop != null && cleared(selector.grid(), stop.slice); i++) {
 			if (i == STOPS_PER_TICK) {
-				return new Move(Kind.WAIT, feet, null, "Looking for blocks");
+				return new Move(Kind.WAIT, feet, null, null, "Looking for blocks");
 			}
 			// Hits reach ahead, so walk up to a turn that is already clear instead of cutting the corner.
 			int left = distance(stop, feet);
@@ -100,7 +109,8 @@ public final class LaneRoute {
 		if (stop == null) {
 			return null;
 		}
-		if (entering(feet) || feet.getY() > top() && (layer > 0 || fromAbove)) {
+		descending &= feet.getY() > floor(layer);
+		if (descending) {
 			return descend(selector, eye, feet, canPlace);
 		}
 		// On the lane, up to two blocks early. One past the stop happens when a layer is entered from above.
@@ -117,18 +127,26 @@ public final class LaneRoute {
 			}
 			if (target != null) {
 				misses = 0;
-				return new Move(Kind.MINE, target.pos(), target, "Mining");
+				return new Move(Kind.MINE, target.pos(), target, null, "Mining");
 			}
 		}
-		return walk(stop.feet, "Walking the lane");
+		return new Move(Kind.WALK, stop.feet, null, Vec3.atCenterOf(stop.feet.relative(stop.facing).above()), "Walking the lane");
 	}
 
 	/** Call when the last move cannot be done, or when it leads to where the player already stands. */
 	public void failed(BlockPos feet) {
-		if (entering(feet) || feet.getY() > top()) {
+		if (feet.getY() > floor(layer)) {
+			if (descending) {
+				// A cave below or a deep pit. Dig in further along the lane, then at the next lanes.
+				openAt(entry + TOOL);
+				if (entry >= length) {
+					openAt(0);
+					over = ++lane == lanes;
+				}
+				step = Math.max(0, entry - (lane == 0 ? 0 : 2));
+			}
 			// The first layer may be open from the side, so entering from above is the second choice there.
-			over = layer > 0 || fromAbove;
-			fromAbove = true;
+			descending = true;
 		} else if (++misses > MAX_MISSES) {
 			over = true;
 		} else {
@@ -142,11 +160,18 @@ public final class LaneRoute {
 		lane = 0;
 		step = 0;
 		misses = 0;
+		over = false;
+		descending = true;
+		openAt(0);
+		return layer < layers;
+	}
+
+	private void openAt(int row) {
+		entry = row;
 		tries = 0;
 		places = 0;
-		over = false;
+		patience = PATIENCE;
 		broken = false;
-		return layer < layers;
 	}
 
 	/** The layer being mined. */
@@ -170,15 +195,25 @@ public final class LaneRoute {
 		BlockPos gate = gate();
 		BlockPos hole = gate.below();
 		if (feet.atY(gate.getY()).equals(gate) && feet.getY() <= top()) {
+			if (selector.grid().at(feet.below()).passable() && tries++ < MAX_TRIES) {
+				// With lag the ground is gone a moment before the player falls.
+				return new Move(Kind.WAIT, feet, null, null, "Walking to the next layer");
+			}
 			return hit(selector.select(eye, feet, Direction.DOWN, row(feet.below())), feet, "Breaking another block");
 		}
 		if (selector.grid().at(hole).passable()) {
+			while (hole.getY() > floor(layer) && !selector.grid().at(hole.below()).floor()) {
+				hole = hole.below();
+			}
 			return walk(hole, "Walking to the next layer");
 		}
 		boolean blocked = !selector.grid().at(gate).passable();
-		boolean place = canPlace && !broken && places < MAX_PLACES && length > 1;
+		boolean place = canPlace && !broken && places < MAX_PLACES && entry < length - 1;
 		// Some tools go by the look direction: far enough away to hit the placed block level, close enough to dig straight down.
-		BlockPos stand = gate.relative(in, Math.min(blocked || place ? 3 : 1, length - 1));
+		BlockPos stand = gate.relative(in, Math.min(blocked || place ? 3 : 1, length - 1 - entry));
+		if (broken && !blocked && patience-- > 0) {
+			return new Move(Kind.WAIT, feet, null, null, "Breaking the placed block");
+		}
 		if (!feet.equals(stand)) {
 			return walk(stand, "Walking to the edge");
 		}
@@ -189,7 +224,7 @@ public final class LaneRoute {
 		}
 		if (place) {
 			places++;
-			return new Move(Kind.PLACE, gate, null, "Placing a block");
+			return new Move(Kind.PLACE, gate, null, null, "Placing a block");
 		}
 		// No block to place, or the tool broke only that one.
 		return hit(selector.select(eye, feet, Direction.DOWN, row(hole)), feet, "Opening the next layer");
@@ -197,21 +232,16 @@ public final class LaneRoute {
 
 	/** Without a target, or after too many hits, this leads nowhere and so counts as failed. */
 	private Move hit(Target target, BlockPos feet, String status) {
-		return target == null || tries++ > MAX_TRIES ? walk(feet, status) : new Move(Kind.MINE, target.pos(), target, status);
+		return target == null || tries++ > MAX_TRIES ? walk(feet, status) : new Move(Kind.MINE, target.pos(), target, null, status);
 	}
 
 	private static Move walk(BlockPos pos, String status) {
-		return new Move(Kind.WALK, pos, null, status);
+		return new Move(Kind.WALK, pos, null, null, status);
 	}
 
-	/** The spot on top of this layer where the first lane begins. */
+	/** The spot on top of this layer where it is opened: the start of the first lane if possible. */
 	private BlockPos gate() {
-		return cell(column(0), up(0) ? 1 : length, top() + 1);
-	}
-
-	/** On the way down through the opening, which the tool may have made wider than one block. */
-	private boolean entering(BlockPos feet) {
-		return feet.getY() > floor(layer) && feet.getY() <= top() && feet.atY(top() + 1).distManhattan(gate()) < TOOL;
+		return cell(column(lane), up(lane) ? 1 + entry : length - entry, top() + 1);
 	}
 
 	/** Blocks still to walk straight ahead, or a large number when the player is not on that line. */

@@ -23,6 +23,7 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.Vec3;
 
 /** Plays the mod in a real client. Run with ./gradlew runClientGameTest */
 public final class InGameTest implements FabricClientGameTest {
@@ -41,12 +42,21 @@ public final class InGameTest implements FabricClientGameTest {
 			command("gamemode survival @a");
 			command("effect give @a minecraft:night_vision infinite 0 true");
 			scenario("menu", this::menu);
-			scenario("woodenAxeSelects", this::woodenAxeSelects);
+			scenario("woodenHoeSelects", this::woodenHoeSelects);
 			scenario("startNeedsASelection", this::startNeedsASelection);
 			scenario("minesWholeAreaWith3x3Tool", () -> minesWholeArea(true));
 			scenario("minesWholeAreaBlockByBlock", () -> minesWholeArea(false));
-			scenario("minesInLanesLayerByLayer", () -> minesInLanes(true));
-			scenario("minesInLanesWithoutBlocks", () -> minesInLanes(false));
+			scenario("minesInLanesLayerByLayer", () -> minesInLanes(true, false));
+			scenario("minesInLanesWithoutBlocks", () -> minesInLanes(false, false));
+			scenario("flatSelectionGoesDown", () -> minesInLanes(true, true));
+			// Ticks until the 3x3 arrives: a normal and a bad connection
+			for (int lag : new int[] {3, 8}) {
+				scenario("minesInLanesWithLag" + lag, () -> {
+					FakeServer.lag = lag;
+					minesInLanes(true, true);
+				});
+			}
+			scenario("walksAroundAWallInOneCurve", this::walksAroundAWallInOneCurve);
 			scenario("bigSelections", this::bigSelections);
 			scenario("worksAtTheSlowestCameraSpeed", this::worksAtTheSlowestCameraSpeed);
 			scenario("playerInputPausesMining", this::playerInputPausesMining);
@@ -78,6 +88,7 @@ public final class InGameTest implements FabricClientGameTest {
 			AutoAreaMiner.SELECTION.clear();
 		});
 		FakeServer.area3x3 = true;
+		FakeServer.lag = 0;
 		FakeServer.COMMANDS.clear();
 		command("clear @a");
 		command("effect give @a minecraft:instant_health 1 10 true");
@@ -206,40 +217,40 @@ public final class InGameTest implements FabricClientGameTest {
 	}
 
 	/** Uses real mouse clicks from start to end. */
-	private void woodenAxeSelects() {
+	private void woodenHoeSelects() {
 		BlockPos chest = new BlockPos(0, Y + 1, 3);
-		BlockPos log = new BlockPos(-3, Y + 1, 0);
+		BlockPos grass = new BlockPos(-3, Y + 1, 0);
 		context.runOnClient(mc -> AutoAreaMiner.SELECTION.clear());
 		command("setblock 0 " + (Y + 1) + " 3 chest");
-		command("setblock -3 " + (Y + 1) + " 0 oak_log");
-		give("wooden_axe", "stick");
+		command("setblock -3 " + (Y + 1) + " 0 grass_block");
+		give("wooden_hoe", "stick");
 		context.getInput().holdMouseFor(0, 60); // long enough to break the chest
 		check(selected() == null, "one corner is not a selection");
 		check(context.computeOnClient(mc -> AutoAreaMiner.SELECTION.outline(mc.level.dimension())).equals(Area.between(chest, chest)), "left-click sets position 1");
-		check(blockAt(chest) == Blocks.CHEST, "the axe must not break blocks");
+		check(blockAt(chest) == Blocks.CHEST, "the hoe must not break blocks");
 		context.runOnClient(miner::start);
 		check(!miner.running(), "half a selection must not start");
 
 		context.getInput().pressMouse(1);
 		context.waitTicks(10);
 		check(selected().equals(Area.between(chest, chest)), "right-click sets position 2, was " + selected());
-		check(context.computeOnClient(mc -> mc.screen == null), "the axe must not open chests");
+		check(context.computeOnClient(mc -> mc.screen == null), "the hoe must not open chests");
 		command("tp @a 0.5 " + Y + " 0.5 90 0");
 		context.waitTicks(10);
 		context.getInput().holdMouse(1);
 		context.waitTicks(5);
-		check(selected().equals(Area.between(chest, log)), "position 2 moves, was " + selected());
-		check(blockAt(log) == Blocks.OAK_LOG, "the axe must not strip logs");
+		check(selected().equals(Area.between(chest, grass)), "position 2 moves, was " + selected());
+		check(blockAt(grass) == Blocks.GRASS_BLOCK, "the hoe must not till the ground");
 		command("tp @a 0.5 " + Y + " 0.5 0 0");
 		context.waitTicks(15);
-		check(selected().equals(Area.between(chest, log)), "holding the button sets one corner only, was " + selected());
+		check(selected().equals(Area.between(chest, grass)), "holding the button sets one corner only, was " + selected());
 		context.getInput().releaseMouse(1);
 		context.takeScreenshot("selection");
 		context.getInput().setCursorPos(2, 100);
 
-		// Anything but the main-hand axe works as before
+		// Anything but the main-hand hoe works as before
 		command("tp @a 0.5 " + Y + " 0.5 0 0");
-		command("item replace entity @a weapon.offhand with wooden_axe");
+		command("item replace entity @a weapon.offhand with wooden_hoe");
 		context.runOnClient(mc -> mc.player.getInventory().setSelectedSlot(1));
 		context.waitTicks(10);
 		context.getInput().pressMouse(1);
@@ -249,9 +260,9 @@ public final class InGameTest implements FabricClientGameTest {
 		context.getInput().holdMouseFor(0, 120);
 		context.waitTicks(5);
 		check(blockAt(chest) == Blocks.AIR, "other items still break blocks");
-		check(selected().equals(Area.between(chest, log)), "other items leave the selection alone");
+		check(selected().equals(Area.between(chest, grass)), "other items leave the selection alone");
 
-		// The axe itself still hits mobs
+		// The hoe itself still hits mobs
 		command("summon pig 0.5 " + Y + " 2.5 {NoAI:1b}");
 		context.runOnClient(mc -> mc.player.getInventory().setSelectedSlot(0));
 		command("tp @a 0.5 " + Y + " 0.5 0 30");
@@ -259,7 +270,7 @@ public final class InGameTest implements FabricClientGameTest {
 		context.getInput().pressMouse(0);
 		context.waitTicks(5);
 		check(world.getServer().computeOnServer(server -> server.overworld().getEntities(EntityType.PIG, p -> p.getHealth() < p.getMaxHealth()).size()) == 1,
-				"the axe still hits mobs");
+				"the hoe still hits mobs");
 		command("kill @e[type=pig]");
 	}
 
@@ -269,7 +280,7 @@ public final class InGameTest implements FabricClientGameTest {
 
 	private void startNeedsASelection() {
 		command("fill 9 " + Y + " 0 9 " + (Y + 2) + " 0 deepslate");
-		give("netherite_pickaxe", "wooden_axe");
+		give("netherite_pickaxe", "wooden_hoe");
 		context.runOnClient(mc -> AutoAreaMiner.SELECTION.clear());
 		refused("nothing is selected");
 		select(9, Y, 0, 9, Y + 2, 0);
@@ -277,18 +288,18 @@ public final class InGameTest implements FabricClientGameTest {
 		command("tp @a 5.5 " + Y + " 0.5 -90 0");
 		context.runOnClient(mc -> mc.player.getInventory().setSelectedSlot(1));
 		context.waitTicks(10);
-		refused("the wooden axe is not a mining tool");
+		refused("the wooden hoe is not a mining tool");
 		context.runOnClient(mc -> mc.player.getInventory().setSelectedSlot(0));
 		start();
 		context.waitFor(mc -> miner.status().equals("Mining"));
-		// The axe cannot change the area while mining
+		// The hoe cannot change the area while mining
 		Area before = selected();
 		context.getInput().holdKey(o -> o.keyShift);
 		context.waitFor(mc -> miner.status().startsWith("Paused"));
 		context.runOnClient(mc -> mc.player.getInventory().setSelectedSlot(1));
 		context.getInput().pressMouse(0);
 		context.waitTicks(2);
-		check(miner.running() && SelectionWand.holding(context.computeOnClient(mc -> mc.player)), "the axe was in hand");
+		check(miner.running() && SelectionWand.holding(context.computeOnClient(mc -> mc.player)), "the hoe was in hand");
 		check(selected().equals(before), "no change while mining, was " + selected());
 		context.getInput().releaseKey(o -> o.keyShift);
 		waitForStop(60);
@@ -330,16 +341,20 @@ public final class InGameTest implements FabricClientGameTest {
 		check(miner.status().equals("Area finished"), miner.status());
 	}
 
-	/** An 8 x 7 platform, two layers high, started on top of its first corner. */
-	private void minesInLanes(boolean withBlocks) {
+	/**
+	 * An 8 x 7 platform, two layers high, started on top of its first corner.
+	 * @param flat select only the blocks the player stands on
+	 */
+	private void minesInLanes(boolean withBlocks, boolean flat) {
 		command("fill -4 " + Y + " -3 3 " + (Y + 5) + " 3 deepslate");
 		command("tp @a -3.5 " + (Y + 6) + " -2.5 0 0");
 		give("netherite_pickaxe[enchantments={efficiency:5}]", withBlocks ? "deepslate 32" : "stick");
-		select(-4, Y, -3, 3, Y + 5, 3);
+		select(-4, flat ? Y + 5 : Y, -3, 3, Y + 5, 3);
 		context.waitTicks(10);
 		List<String> steps = new ArrayList<>();
 		List<BlockPos> top = new ArrayList<>();
 		List<BlockPos> bottom = new ArrayList<>();
+		List<Float> pitch = new ArrayList<>();
 		start();
 		Predicate<Minecraft> stopped = mc -> {
 			if (steps.isEmpty() || !steps.getLast().equals(miner.status())) {
@@ -353,25 +368,32 @@ public final class InGameTest implements FabricClientGameTest {
 			if ((feet.getY() == Y + 3 || feet.getY() == Y) && (walked.isEmpty() || !walked.getLast().equals(cell))) {
 				walked.add(cell);
 			}
+			if (walked.size() > 4 && miner.status().equals("Walking the lane")) {
+				pitch.add(mc.player.getXRot());
+			}
 			return !miner.running();
 		};
 		try {
 			context.waitFor(mc -> stopped.test(mc) || top.size() == 9, 60 * 20);
-			context.takeScreenshot("lanes" + (withBlocks ? "" : "-without-blocks"));
+			context.takeScreenshot("lanes" + (withBlocks ? flat ? "-flat" : "" : "-without-blocks"));
 			context.waitFor(stopped, 90 * 20);
 		} finally {
 			System.out.println("Steps " + steps + "\nTop " + top + "\nBottom " + bottom);
 		}
 		unhurt();
 		followsTheDrawing(top, false);
-		followsTheDrawing(bottom, true);
+		if (!flat) {
+			followsTheDrawing(bottom, true);
+		}
+		check(Collections.max(pitch) < 16, "the camera must stay level between blocks, looked down to " + Collections.max(pitch));
 		List<String> change = withBlocks ? List.of("Placing a block", "Breaking the placed block", "Walking to the next layer", "Breaking another block")
 				: List.of("Opening the next layer", "Walking to the next layer", "Breaking another block");
 		int first = Collections.indexOfSubList(steps, change);
 		int second = Collections.lastIndexOfSubList(steps, change);
-		check(first >= 0 && second > first, "each layer starts with " + change);
-		check(steps.stream().filter(change.getFirst()::equals).count() == 2, "nothing else is placed or opened");
-		check(count(Blocks.DEEPSLATE, 5, Y, Y + 6) == 0, "blocks left, " + miner.status());
+		check(first >= 0 && (flat || second > first), "each layer starts with " + change);
+		check(steps.stream().filter(change.getFirst()::equals).count() == (flat ? 1 : 2), "nothing else is placed or opened");
+		check(count(Blocks.DEEPSLATE, 5, Y + 3, Y + 6) == 0, "blocks left, " + miner.status());
+		check(count(Blocks.DEEPSLATE, 5, Y, Y + 2) == (flat ? 8 * 7 * 3 : 0), "a flat selection stops after one layer");
 		check(miner.status().equals("Area finished"), miner.status());
 	}
 
@@ -392,6 +414,32 @@ public final class InGameTest implements FabricClientGameTest {
 		List<BlockPos> lanes = walked.stream().filter(p -> p.getZ() != 1).toList();
 		int length = drawn.size() - 3;
 		check(lanes.size() >= length && lanes.subList(0, length).equals(drawn.subList(0, length)), "left the drawn route: " + walked);
+	}
+
+	/** The shortest way is about 23 blocks. Along the block grid it would be more than 30. */
+	private void walksAroundAWallInOneCurve() {
+		command("fill -3 " + Y + " -14 -3 " + (Y + 2) + " 2 bedrock");
+		command("setblock 9 " + (Y + 1) + " 8 deepslate");
+		command("tp @a -8.5 " + Y + " -8.5 0 40");
+		give("netherite_pickaxe[enchantments={efficiency:5}]");
+		select(-9, Y, -9, 9, Y + 2, 9);
+		double[] walked = new double[1];
+		Vec3[] last = {context.computeOnClient(mc -> mc.player.position())};
+		List<Float> pitch = new ArrayList<>();
+		start();
+		context.waitFor(mc -> {
+			walked[0] += mc.player.position().distanceTo(last[0]);
+			last[0] = mc.player.position();
+			pitch.add(mc.player.getXRot());
+			if (pitch.size() == 80) {
+				System.out.println("Halfway at " + last[0] + " looking " + mc.player.getYRot() + ", " + mc.player.getXRot());
+			}
+			return !miner.running();
+		}, 40 * 20);
+		System.out.println("Walked " + walked[0] + " blocks in " + pitch.size() + " ticks");
+		check(count(Blocks.DEEPSLATE, 14, Y, Y + 2) == 0, "the block is mined, " + miner.status());
+		check(walked[0] < 27, "took a detour of " + walked[0] + " blocks");
+		check(Collections.max(pitch.subList(30, pitch.size())) < 25, "looks ahead and not at the floor");
 	}
 
 	private void bigSelections() {

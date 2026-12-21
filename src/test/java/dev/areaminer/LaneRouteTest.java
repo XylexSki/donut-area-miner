@@ -18,6 +18,7 @@ import dev.areaminer.world.Area;
 import dev.areaminer.world.Cell;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Random;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.phys.Vec3;
@@ -74,12 +75,12 @@ class LaneRouteTest {
 				case PLACE -> grid.set(move.pos().getX(), move.pos().getY(), move.pos().getZ(), Cell.SOLID);
 				case MINE -> hit(selector, eye, move.target());
 				case WALK -> {
-					PathSearch search = new PathSearch(selector, area, feet, new Rules(1, 1, false, 1.62, p -> false), move.pos());
+					PathSearch search = new PathSearch(selector, area, feet, new Rules(1, 1, hasBlocks, 1.62, p -> false), move.pos());
 					if (move.pos().equals(feet) || search.advance(Long.MAX_VALUE) != PathSearch.State.FOUND) {
 						route.failed(feet);
 					} else {
 						// One step at a time, because the route may find something to hit on the way.
-						feet = search.path().getFirst().pos();
+						step(search.path().getFirst());
 						walked.add(feet);
 					}
 				}
@@ -93,13 +94,21 @@ class LaneRouteTest {
 	/** What the miner does once the lanes are done: the nearest block it can get to, until there is none. */
 	private void takeLeftovers(TargetSelector selector) {
 		while (true) {
-			PathSearch search = new PathSearch(selector, selector.area(), feet, new Rules(1, 1, false, 1.62, p -> false));
+			PathSearch search = new PathSearch(selector, selector.area(), feet, new Rules(1, 1, hasBlocks, 1.62, p -> false));
 			if (search.advance(Long.MAX_VALUE) != PathSearch.State.FOUND) {
 				return;
 			}
-			feet = search.path().isEmpty() ? feet : search.path().getLast().pos();
+			search.path().forEach(this::step);
 			hit(selector, Vec3.atBottomCenterOf(feet).add(0, 1.62, 0), search.target());
 		}
+	}
+
+	/** Takes one step of a path, on a new block where the path asks for one. */
+	private void step(PathSearch.Step step) {
+		if (step.place() != null) {
+			grid.set(step.place().getX(), step.place().getY(), step.place().getZ(), Cell.SOLID);
+		}
+		feet = step.pos();
 	}
 
 	private void hit(TargetSelector selector, Vec3 eye, Target target) {
@@ -200,6 +209,41 @@ class LaneRouteTest {
 			play(at(1, -1), Direction.SOUTH);
 			assertEquals(0, left(), mode.toString());
 		}
+	}
+
+	/** Half of them stand free, half are surrounded by rock. */
+	@Test
+	void cavesDoNotStopTheLanes() {
+		Random random = new Random(5);
+		int clean = 0;
+		for (int n = 0; n < 300; n++) {
+			int width = 5 + random.nextInt(9);
+			int length = 5 + random.nextInt(9);
+			rock(width, length, 6, n % 2 == 0 ? Cell.OPEN : Cell.SOLID);
+			for (int cave = 0; cave < 3; cave++) {
+				int x = 1 + random.nextInt(width);
+				int y = random.nextInt(6);
+				int z = 1 + random.nextInt(length);
+				grid.fill(x, y, z, Math.min(width, x + random.nextInt(3)), Math.min(5, y + random.nextInt(3)), Math.min(length, z + random.nextInt(4)), Cell.OPEN);
+			}
+			BlockPos start = new BlockPos(1 + random.nextInt(width), 6, 1 + random.nextInt(length));
+			while (!grid.at(start.below()).floor()) {
+				start = start.below();
+			}
+			clean += play(start, Direction.from2DDataValue(random.nextInt(4)));
+			assertEquals(0, left(), "platform " + n);
+		}
+		assertTrue(clean > 540, "layers finished by the lanes alone, of 600: " + clean);
+	}
+
+	/** Dug by hand before the start: a pit in the first corner, deeper than the player may drop. */
+	@Test
+	void aPitAtTheEdgeIsNotTheOnlyWayDown() {
+		hasBlocks = false;
+		rock(9, 9, 6, Cell.SOLID);
+		grid.fill(1, 3, 1, 3, 5, 2, Cell.OPEN);
+		assertEquals(2, play(new BlockPos(5, 6, 5), Direction.SOUTH));
+		assertEquals(0, left());
 	}
 
 	@Test

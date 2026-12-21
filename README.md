@@ -6,7 +6,7 @@ A client-side Fabric mod for Minecraft 1.21.11. It mines the area you select wit
 
 ## Download
 
-[Download auto-area-miner-1.2.0.zip](https://github.com/XylexSki/donut-area-miner/raw/main/download/auto-area-miner-1.2.0.zip). Unzip it and put the `.jar` in your `mods` folder together with [Fabric API](https://modrinth.com/mod/fabric-api) for 1.21.11, on Fabric Loader 0.19.0 or newer.
+[Download auto-area-miner-1.3.0.zip](https://github.com/XylexSki/donut-area-miner/raw/main/download/auto-area-miner-1.3.0.zip). Unzip it and put the `.jar` in your `mods` folder together with [Fabric API](https://modrinth.com/mod/fabric-api) for 1.21.11, on Fabric Loader 0.19.0 or newer.
 
 ## Build and run
 
@@ -16,7 +16,7 @@ You need JDK 21. Nothing else has to be installed.
 ./gradlew build
 ```
 
-The mod is `build/libs/auto-area-miner-1.2.0.jar`.
+The mod is `build/libs/auto-area-miner-1.3.0.jar`.
 
 To try it in a development client:
 
@@ -37,19 +37,18 @@ In the menu: click a name to change it, click a number to type it, drag the slid
 
 ### Select an area
 
-Hold a **wooden axe** in your main hand, as with WorldEdit:
+Hold a **wooden hoe** in your main hand:
 
 - **Left-click** a block to set position 1.
 - **Right-click** a block to set position 2.
 
-The two blocks are opposite corners of the box, and both are part of it. If you click a floor block, that floor layer is mined too. Chat shows each position and the final size, and the box is outlined while you hold the axe.
+The two blocks are opposite corners of the box, and both are part of it. If you click a floor block, that floor layer is mined too. Chat shows each position and the final size, and the box is outlined while you hold the hoe.
 
 - Click again to move a corner. Stop mining first.
 - Both corners must be in the same world. Setting one in another world clears the old selection.
 - The selection is only in your own game. It is forgotten when you leave or switch servers.
 - Up to 4,000,000 blocks can be mined at once.
-- While you hold the wooden axe it does not break blocks, strip logs or open chests, and these clicks are not sent to the server. Hitting mobs and every other item work as usual.
-- If the server runs WorldEdit with the same axe, this mod takes those clicks. Use `//pos1` and `//pos2` there.
+- While you hold the wooden hoe it does not break blocks, till the ground or open chests, and these clicks are not sent to the server. Hitting mobs and every other item work as usual.
 
 ### Mining pattern
 
@@ -64,14 +63,16 @@ With `Mining pattern` on **Lanes** (default) the mod mines like this, from the t
 - Step 3 needs a `Support` block in your inventory and a 3x3 tool. Without them the mod digs straight down at the edge.
 - To enter the first layer from above, stand on top of the area. If its side is open, the mod walks in from there.
 - If a lane is blocked or runs into a part of the world that is not loaded yet, the mod walks around or skips that part. What the lanes leave behind is mined nearest first before the next layer.
-- An area only 1 block high, or `Auto move` off, always uses the nearest block.
+- **Selected only the top blocks?** Stand on them and start. The mod goes down and mines a full layer, 3 blocks deep. `Flat area depth` changes how deep. Seen from the side, a selection 1 block high uses the nearest block.
+- `Auto move` off always uses the nearest block.
+- If there is a cave or a pit where a layer should be opened, the mod opens it further along.
 - The rest of the lane is drawn in red while mining.
 
 Choose **Nearest** for the old behaviour: always the closest block.
 
 ## How it works
 
-Every tick does one thing, in this order: safety checks, item moves, shop, home, mining, sealing fluids, walking. Mining, walking and placing press your normal controls, so vanilla code sends every action. The mod never edits the world or builds block packets itself.
+Every tick does one thing, in this order: safety checks, item moves, shop, home, mining, sealing fluids, walking. Mining, walking and placing press your normal controls, so vanilla code sends every action. On open ground the mod cuts corners, weaves a little and looks ahead instead of at the next block; the view stays level between two blocks. That is only for looks, it does not hide the mod from a server. The mod never edits the world or builds block packets itself.
 
 | Package | Job |
 |---|---|
@@ -82,7 +83,7 @@ Every tick does one thing, in this order: safety checks, item moves, shop, home,
 | `mining` | 3x3 shape and target choice |
 | `nav` | Lanes, path search and walking |
 | `camera` | Turning |
-| `action` | Wooden axe clicks, keys, block placing, item moves |
+| `action` | Wooden hoe clicks, keys, block placing, item moves |
 | `command` | Shop, home, prices, webhook |
 | `gui` | Menu, status text, outlines |
 
@@ -91,7 +92,7 @@ Every tick does one thing, in this order: safety checks, item moves, shop, home,
 LICENSE
 README.md
 build.gradle
-download/auto-area-miner-1.2.0.zip
+download/auto-area-miner-1.3.0.zip
 gradle.properties
 gradle/wrapper/gradle-wrapper.jar
 gradle/wrapper/gradle-wrapper.properties
@@ -167,7 +168,7 @@ An offer is matched by item type only, so read the enchantments yourself before 
 
 ## Limits
 
-- Pathfinding is simple: straight steps, one-block climbs, small drops, bridges and single steps. No swimming, ladders, parkour or pillaring up.
+- Pathfinding is simple: flat ground, one-block climbs, small drops, bridges and single steps. No swimming, ladders, parkour or pillaring up.
 - The mod may walk up to 5 blocks outside the selection, for example to mine a wall from in front of it.
 - Only chunks your client has loaded can be mined. If part of the selection is too far away, the mod says so when it stops.
 - Full-cube blocks only. A block hidden behind vines, grass or torches is skipped.
@@ -182,10 +183,11 @@ An offer is matched by item type only, so read the enchantments yourself before 
 |---|---|---|---|
 | Tool mode | 3x3 tool | 3x3 tool, Single block | 3x3 tool: break one block and let the server or item clear the other eight. Single block: break every block one by one. |
 | 3x3 plane | Block face | Block face, Look direction | What the 3x3 lines up with: the block face you hit, or the direction you look. Change it if the wrong layer breaks. |
-| 3x3 update wait | 4 | 0 to 20 | Ticks to wait after a break so the server can remove the other blocks before the next target is picked. Raise it on high ping. |
-| Mining pattern | Lanes | Lanes, Nearest | Lanes: up one lane and down the next, layer by layer from the top. Nearest: always the closest block. Lanes needs Auto move and an area at least 2 high. |
+| 3x3 update wait | 4 | 0 to 20 | Ticks to wait after a break so the server can remove the other blocks before the next target is picked. Your ping is added to it. Raise it if single blocks are hit that were about to go. |
+| Mining pattern | Lanes | Lanes, Nearest | Lanes: up one lane and down the next, layer by layer from the top. Nearest: always the closest block. Lanes needs Auto move. |
+| Flat area depth | 3 | 1 to 60 | How deep lanes go when the selection is 1 block high and you start on top of it. 3 is one full layer for a 3x3 tool. 1 mines only what you selected. |
 | Target priority | Nearest | Nearest, Top down, Least turning | Which block comes next once the 3x3 in front of you is clear. With lanes this only applies to blocks the lanes left behind. |
-| Show area | on | on, off | Outline the selected area while you hold the wooden axe or mine, plus the current target and the walking path. |
+| Show area | on | on, off | Outline the selected area while you hold the wooden hoe or mine, plus the current target and the walking path. |
 | Debug | off | on, off | Show extra details on screen and write state changes to the game log. |
 
 ### Blocks
@@ -292,11 +294,11 @@ In-game tests. This opens a real client, builds a test world and plays it, with 
 ./gradlew runClientGameTest
 ```
 
-If it stops with `Network synchronizer in invalid state`, that is a timing bug in Fabric's test tool, not a failed check. Run it again, or run a part of it by setting `SCENARIO`, for example `SCENARIO=woodenAxeSelects,startNeedsASelection`.
+If it stops with `Network synchronizer in invalid state`, that is a timing bug in Fabric's test tool, not a failed check. Run it again, or run a part of it by setting `SCENARIO`, for example `SCENARIO=woodenHoeSelects,startNeedsASelection`.
 
 ### Check by hand on your server
 
-- [ ] A wooden axe sets both corners, and the chat shows the size you expect.
+- [ ] A wooden hoe sets both corners, and the chat shows the size you expect.
 - [ ] One hit with your tool clears the 3x3 the mod expects. If the wrong layer breaks, change `3x3 plane`.
 - [ ] Blocks do not come back after mining. If they do, raise `3x3 update wait`.
 - [ ] Pressing any movement key pauses at once.

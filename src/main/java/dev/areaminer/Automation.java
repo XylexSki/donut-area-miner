@@ -21,17 +21,20 @@ import dev.areaminer.nav.Walker;
 import dev.areaminer.world.Area;
 import dev.areaminer.world.Cell;
 import dev.areaminer.world.Grid;
+import dev.areaminer.world.Selection;
 import dev.areaminer.world.WorldGrid;
 import java.util.HashMap;
 import java.util.Map;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.multiplayer.PlayerInfo;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.util.Mth;
 import net.minecraft.util.Util;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.Item;
@@ -139,8 +142,9 @@ public final class Automation {
 			tell(mc, problem);
 			return;
 		}
+		BlockPos feet = Walker.feet(mc.player);
 		Area selected = AutoAreaMiner.SELECTION.area(world);
-		if (!selected.inflate(PathSearch.MARGIN).contains(Walker.feet(mc.player))) {
+		if (!selected.inflate(PathSearch.MARGIN).contains(feet)) {
 			tell(mc, "Stand within " + PathSearch.MARGIN + " blocks of your selection");
 			return;
 		}
@@ -149,10 +153,18 @@ public final class Automation {
 			tell(mc, "Hold your mining tool first");
 			return;
 		}
+		if (selected.size(Direction.Axis.Y) == 1 && feet.getY() > selected.max().getY() && Config.PATTERN.get() == Config.Pattern.LANES && Config.MOVE.get()) {
+			// Blocks below the surface cannot be clicked, so a flat selection stands for a full layer.
+			selected = new Area(selected.min().below(Config.FLAT_DEPTH.asInt() - 1), selected.max());
+			if (selected.blocks() > Selection.MAX_BLOCKS) {
+				tell(mc, Selection.tooLarge());
+				return;
+			}
+		}
 		running = true;
 		level = mc.level;
 		area = selected;
-		route = area.size(Direction.Axis.Y) > 1 ? new LaneRoute(area, Walker.feet(mc.player), mc.player.getDirection()) : null;
+		route = area.size(Direction.Axis.Y) > 1 ? new LaneRoute(area, feet, mc.player.getDirection()) : null;
 		toolItem = tool.getItem();
 		toolSlot = mc.player.getInventory().getSelectedSlot();
 		lastInput = Util.getMillis() - 60_000;
@@ -292,7 +304,7 @@ public final class Automation {
 			// The one own block we ever hit is the one placed to open the next layer.
 			Cell cell = grid.at(target.pos());
 			if (placer.isOwn(target.pos()) ? cell.passable() : cell != Cell.MINE) {
-				finishBreak(target.pos());
+				finishBreak(mc, target.pos());
 			}
 		}
 		if (settle > 0) {
@@ -349,9 +361,10 @@ public final class Automation {
 		if (player.getInventory().getSelectedSlot() != toolSlot) {
 			player.getInventory().setSelectedSlot(toolSlot);
 		}
-		boolean aimed = camera.aimAt(player, target.point());
 		boolean onTarget = player.pick(player.blockInteractionRange(), 1, false) instanceof BlockHitResult hit
 				&& hit.getType() == HitResult.Type.BLOCK && hit.getBlockPos().equals(target.pos()) && hit.getDirection() == target.face();
+		// Already on it: leave the camera alone instead of centring on every block.
+		boolean aimed = onTarget || camera.aimAt(player, target.point());
 		if (onTarget && screenCooldown == 0) {
 			Keys.hold(mc.options.keyAttack);
 			mineTicks++;
@@ -366,15 +379,21 @@ public final class Automation {
 		}
 	}
 
-	private void finishBreak(BlockPos pos) {
+	private void finishBreak(Minecraft mc, BlockPos pos) {
 		target = null;
 		mined++;
 		blockedPaths = 0;
-		settle = Config.TOOL_MODE.get() == Config.ToolMode.AREA_3X3 ? Config.SETTLE.asInt() : 0;
+		settle = Config.TOOL_MODE.get() == Config.ToolMode.AREA_3X3 ? Config.SETTLE.asInt() + pingTicks(mc) : 0;
 		// Blocks that keep coming back mean a protected area or a generator.
 		if (breakCounts.merge(pos, 1, Integer::sum) >= MAX_REBREAKS) {
 			skipped.put(pos, Integer.MAX_VALUE);
 		}
+	}
+
+	/** The other eight blocks vanish only after a round trip to the server. Capped at a second, because servers can report anything. */
+	private static int pingTicks(Minecraft mc) {
+		PlayerInfo info = mc.getConnection().getPlayerInfo(mc.player.getUUID());
+		return info == null ? 0 : Mth.clamp(Mth.ceil(info.getLatency() / 50F), 0, 20);
 	}
 
 	private void sealFluid(Minecraft mc, Grid grid) {
@@ -435,6 +454,7 @@ public final class Automation {
 			return;
 		}
 		if (move != null && move.pos().equals(feet)) {
+			AutoAreaMiner.debug("Nothing to do at {} for: {}", feet, move.status());
 			lanes.failed(feet);
 			return;
 		}
@@ -455,7 +475,7 @@ public final class Automation {
 					skipped.put(search.target().pos(), ticks + SKIP_TICKS);
 				} else {
 					AutoAreaMiner.debug("Path of {} steps", search.path().size());
-					walker.start(search.path());
+					walker.start(search.path(), move != null ? move.look() : search.target().point());
 				}
 				search = null;
 				searchRange = SEARCH_RANGE;

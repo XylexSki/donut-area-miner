@@ -6,6 +6,7 @@ import java.util.Collections;
 import java.util.List;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents;
 import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
@@ -30,6 +31,12 @@ public final class FakeServer implements ModInitializer {
 	static final List<String> COMMANDS = Collections.synchronizedList(new ArrayList<>());
 	static volatile boolean area3x3 = true;
 	static volatile int sold;
+	/** Ticks until the other eight blocks break, like a server far away. */
+	static volatile int lag;
+	private static final List<Late> LATE = new ArrayList<>();
+
+	private record Late(int due, Runnable clear) {
+	}
 
 	@Override
 	public void onInitialize() {
@@ -39,6 +46,7 @@ public final class FakeServer implements ModInitializer {
 			}
 			// The broken block is already gone, so work the face out from the eye position.
 			Direction.Axis axis = Direction.getApproximateNearest(player.getViewVector(1)).getAxis();
+			int due = level.getServer().getTickCount() + lag;
 			for (int a = -1; a <= 1; a++) {
 				for (int b = -1; b <= 1; b++) {
 					BlockPos other = switch (axis) {
@@ -46,10 +54,22 @@ public final class FakeServer implements ModInitializer {
 						case Y -> pos.offset(a, 0, b);
 						case Z -> pos.offset(a, b, 0);
 					};
-					if (level.getBlockState(other).is(state.getBlock())) {
-						level.destroyBlock(other, false);
+					Runnable clear = () -> {
+						if (level.getBlockState(other).is(state.getBlock())) {
+							level.destroyBlock(other, false);
+						}
+					};
+					if (lag == 0) {
+						clear.run();
+					} else {
+						LATE.add(new Late(due, clear));
 					}
 				}
+			}
+		});
+		ServerTickEvents.END_SERVER_TICK.register(server -> {
+			while (!LATE.isEmpty() && LATE.getFirst().due <= server.getTickCount()) {
+				LATE.removeFirst().clear.run();
 			}
 		});
 		CommandRegistrationCallback.EVENT.register((dispatcher, registry, environment) -> {

@@ -35,7 +35,8 @@ class SelectionTest {
 		assertEquals("Position 1 is not set yet", selection.problem(Level.OVERWORLD));
 		selection.set(1, A, Level.OVERWORLD);
 		assertEquals(List.of("Position 1 is already set there."), selection.set(1, A, Level.OVERWORLD));
-		assertEquals("Selection complete: 1 x 1 x 1 (1 block).", selection.set(1, B, Level.OVERWORLD).getLast());
+		assertEquals(List.of("Position 1 set to " + B.toShortString() + ".", "Selection complete: 1 x 1 x 1 (1 block).",
+				"It is 1 block high. Start on top of it to mine 3 blocks deep."), selection.set(1, B, Level.OVERWORLD));
 		assertEquals(new Area(B, B), selection.area(Level.OVERWORLD));
 	}
 
@@ -68,7 +69,7 @@ class SelectionTest {
 		selection.set(2, B, Level.OVERWORLD);
 		selection.clear();
 		assertNull(selection.outline(Level.OVERWORLD));
-		assertEquals("Select an area with a wooden axe first", selection.problem(Level.OVERWORLD));
+		assertEquals("Select an area with a wooden hoe first", selection.problem(Level.OVERWORLD));
 		assertEquals(2, selection.set(1, A, Level.NETHER).size(), "nothing left to report as cleared");
 	}
 
