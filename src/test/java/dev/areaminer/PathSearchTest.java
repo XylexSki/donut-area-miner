@@ -34,7 +34,7 @@ class PathSearchTest {
 	}
 
 	private static PathSearch search(TestGrid grid, Area area, BlockPos start, int maxDrop, boolean canPlace, Predicate<BlockPos> blocked) {
-		TargetSelector selector = new TargetSelector(grid, area, 4.4, ToolMode.SINGLE, Plane.FACE, Priority.NEAREST);
+		TargetSelector selector = new TargetSelector(grid, area, 4.4, ToolMode.SINGLE, java.util.EnumSet.of(Plane.FACE), Priority.NEAREST);
 		return new PathSearch(selector, area, start, new Rules(maxDrop, 1, canPlace, 1.62, blocked));
 	}
 

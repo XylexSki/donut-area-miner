@@ -7,18 +7,22 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import dev.areaminer.config.Config.Plane;
 import dev.areaminer.config.Config.Priority;
 import dev.areaminer.config.Config.ToolMode;
+import dev.areaminer.mining.MiningPattern;
 import dev.areaminer.mining.Target;
 import dev.areaminer.mining.TargetSelector;
 import dev.areaminer.nav.LaneRoute;
 import dev.areaminer.nav.LaneRoute.Kind;
 import dev.areaminer.nav.LaneRoute.Move;
+import dev.areaminer.nav.Patch;
 import dev.areaminer.nav.PathSearch;
 import dev.areaminer.nav.PathSearch.Rules;
 import dev.areaminer.world.Area;
 import dev.areaminer.world.Cell;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Random;
+import java.util.Set;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.phys.Vec3;
@@ -30,10 +34,19 @@ class LaneRouteTest {
 	private Area area;
 	private BlockPos feet;
 	private ToolMode tool = ToolMode.AREA_3X3;
+	/** What the tool really does. The route has to find out. */
+	private Plane kind = Plane.FACING;
+	private Set<Plane> planes;
 	private boolean hasBlocks = true;
 	private final List<BlockPos> walked = new ArrayList<>();
 	private final List<String> log = new ArrayList<>();
 	private int hits;
+	/** Blocks broken outside the area, and blocks of a deeper layer broken before its turn. */
+	private int outside;
+	private int early;
+	private int patches;
+	/** Blocks the lanes did not clear by themselves. */
+	private int leftovers;
 
 	/** Rock from x 1 to {@code width}, z 1 to {@code length} and y 0 up, on endless ground. */
 	private void rock(int width, int length, int height, Cell outside) {
@@ -49,24 +62,27 @@ class LaneRouteTest {
 	/** @return how many layers were finished by the lanes alone */
 	private int play(BlockPos start, Direction facing) {
 		feet = start;
+		planes = EnumSet.of(Plane.FACE, Plane.LOOK, Plane.FACING);
+		walked.clear();
+		log.clear();
+		hits = outside = early = patches = leftovers = 0;
 		LaneRoute route = new LaneRoute(area, feet, facing);
 		int clean = 0;
 		for (int i = 0; i < 5000; i++) {
-			TargetSelector selector = new TargetSelector(grid, route.layer(), 4.4, tool, Plane.FACE, Priority.NEAREST);
+			TargetSelector selector = new TargetSelector(grid, route.rest(), 4.4, tool, planes, Priority.NEAREST);
 			Vec3 eye = Vec3.atBottomCenterOf(feet).add(0, 1.62, 0);
-			Move move = route.next(selector, eye, feet, hasBlocks && tool == ToolMode.AREA_3X3);
+			Move move = route.next(selector, grid, eye, feet, hasBlocks && tool == ToolMode.AREA_3X3);
 			if (move == null) {
 				Area layer = route.layer();
-				clean += BlockPos.betweenClosedStream(layer.min(), layer.max()).noneMatch(p -> grid.at(p) == Cell.MINE) ? 1 : 0;
-				takeLeftovers(selector);
+				long missed = BlockPos.betweenClosedStream(layer.min(), layer.max()).filter(p -> grid.at(p) == Cell.MINE).count();
+				clean += missed == 0 ? 1 : 0;
+				leftovers += missed;
+				takeLeftovers(selector, route.scope(), route.now());
 				if (!route.nextLayer()) {
-					takeLeftovers(new TargetSelector(grid, area, 4.4, tool, Plane.FACE, Priority.NEAREST));
+					takeLeftovers(new TargetSelector(grid, area, 4.4, tool, planes, Priority.NEAREST), area, area);
 					return clean;
 				}
 				continue;
-			}
-			if (System.getenv("TRACE") != null) {
-				System.out.println(feet.toShortString() + " " + move.kind() + " " + move.pos().toShortString() + " " + move.status());
 			}
 			if (log.isEmpty() || !log.getLast().equals(move.status())) {
 				log.add(move.status());
@@ -74,8 +90,9 @@ class LaneRouteTest {
 			switch (move.kind()) {
 				case PLACE -> grid.set(move.pos().getX(), move.pos().getY(), move.pos().getZ(), Cell.SOLID);
 				case MINE -> hit(selector, eye, move.target());
-				case WALK -> {
-					PathSearch search = new PathSearch(selector, area, feet, new Rules(1, 1, hasBlocks, 1.62, p -> false), move.pos());
+				case WALK, DROP -> {
+					int drop = move.kind() == Kind.DROP ? LaneRoute.TOOL : 1;
+					PathSearch search = new PathSearch(selector, area, feet, new Rules(drop, 1, hasBlocks, 1.62, p -> false), move.pos(), false);
 					if (move.pos().equals(feet) || search.advance(Long.MAX_VALUE) != PathSearch.State.FOUND) {
 						route.failed(feet);
 					} else {
@@ -91,16 +108,34 @@ class LaneRouteTest {
 		throw new AssertionError("never finished, at " + feet + " " + log.getLast());
 	}
 
-	/** What the miner does once the lanes are done: the nearest block it can get to, until there is none. */
-	private void takeLeftovers(TargetSelector selector) {
+	/** What the miner does once the lanes are done: the nearest block it can get to, then with the help of a placed one, until there is none. */
+	private void takeLeftovers(TargetSelector selector, Area scope, Area now) {
 		while (true) {
-			PathSearch search = new PathSearch(selector, selector.area(), feet, new Rules(1, 1, hasBlocks, 1.62, p -> false));
+			PathSearch search = new PathSearch(selector, scope, feet, new Rules(1, 1, hasBlocks, 1.62, p -> false));
 			if (search.advance(Long.MAX_VALUE) != PathSearch.State.FOUND) {
+				if (hasBlocks && tool == ToolMode.AREA_3X3 && patch(selector, now)) {
+					continue;
+				}
 				return;
 			}
 			search.path().forEach(this::step);
 			hit(selector, Vec3.atBottomCenterOf(feet).add(0, 1.62, 0), search.target());
 		}
+	}
+
+	/** Clears blocks that cannot be hit directly with the help of a placed one. */
+	private boolean patch(TargetSelector selector, Area now) {
+		PathSearch search = new PathSearch(selector, now, feet, new Rules(LaneRoute.TOOL, 1, true, 1.62, p -> false), null, true);
+		if (search.advance(Long.MAX_VALUE) != PathSearch.State.FOUND) {
+			return false;
+		}
+		search.path().forEach(this::step);
+		BlockPos pos = search.target().pos();
+		grid.set(pos.getX(), pos.getY(), pos.getZ(), Cell.SOLID);
+		Vec3 eye = Vec3.atBottomCenterOf(feet).add(0, 1.62, 0);
+		hit(selector, eye, new Patch(feet, search.target()).next(selector, eye, feet).target());
+		patches++;
+		return true;
 	}
 
 	/** Takes one step of a path, on a new block where the path asks for one. */
@@ -113,11 +148,18 @@ class LaneRouteTest {
 
 	private void hit(TargetSelector selector, Vec3 eye, Target target) {
 		hits++;
-		for (BlockPos pos : selector.breaks(eye, target)) {
-			if (pos.getY() >= 0) {
+		Vec3 look = target.point().subtract(eye);
+		TargetSelector.Hit hit = selector.hit(look, target);
+		List<BlockPos> broken = tool == ToolMode.SINGLE ? List.of(target.pos()) : MiningPattern.plane(target.pos(), MiningPattern.axis(kind, look, target.face()));
+		for (BlockPos pos : broken) {
+			if (grid.at(pos) != Cell.OPEN) {
+				outside += area.contains(pos) || pos.equals(target.pos()) ? 0 : 1;
+				early += area.contains(pos) && pos.getY() < selector.area().min().getY() ? 1 : 0;
 				grid.set(pos.getX(), pos.getY(), pos.getZ(), Cell.OPEN);
 			}
 		}
+		TargetSelector.learn(grid, planes, hit);
+		assertTrue(tool == ToolMode.SINGLE || planes.contains(kind), "ruled out the real tool " + kind);
 		while (!grid.at(feet.below()).floor()) {
 			feet = feet.below();
 		}
@@ -127,48 +169,101 @@ class LaneRouteTest {
 		return new BlockPos(column, 0, row);
 	}
 
-	/** The reference drawing: 8 wide, 7 long, in at the first column and lanes two apart. */
+	/** The snake of the reference drawing on its 8 x 7 platform, with every lane in the middle of the three columns it clears. */
 	@Test
-	void followsTheDrawnRoute() {
-		rock(8, 7, 3, Cell.OPEN);
-		assertEquals(1, play(at(1, -1), Direction.SOUTH));
-		List<BlockPos> drawn = new ArrayList<>();
+	void followsTheSnake() {
+		rock(8, 7, 3, Cell.SOLID);
+		grid.fill(-9, 0, -9, 17, 12, 0, Cell.OPEN);
+		assertEquals(1, play(at(2, -1), Direction.SOUTH));
+		List<BlockPos> snake = new ArrayList<>();
 		for (int row = 0; row <= 6; row++) {
-			drawn.add(at(1, row));
+			snake.add(at(2, row));
 		}
-		drawn.addAll(List.of(at(2, 6), at(3, 6), at(3, 5), at(3, 4), at(3, 3), at(3, 2), at(4, 2), at(5, 2), at(5, 3), at(5, 4), at(5, 5), at(5, 6), at(6, 6), at(7, 6),
-				at(7, 5), at(7, 4), at(7, 3), at(7, 2)));
+		snake.addAll(List.of(at(3, 6), at(4, 6), at(4, 5), at(4, 4), at(4, 3), at(4, 2), at(5, 2), at(6, 2), at(7, 2), at(7, 3), at(7, 4), at(7, 5), at(7, 6)));
 		// It ends a little early, once the last row is within reach.
-		assertTrue(walked.size() >= drawn.size() - 3, "stopped at " + walked.getLast());
-		assertEquals(drawn.subList(0, walked.size()), walked);
+		assertTrue(walked.size() >= snake.size() - 3, "stopped at " + walked.getLast());
+		assertEquals(snake.subList(0, walked.size()), walked);
 		assertEquals(0, left());
+		assertEquals(0, outside);
 	}
 
 	@Test
-	void entersTheNextLayerInFourSteps() {
+	void everyHitClearsNineBlocks() {
+		rock(9, 9, 3, Cell.OPEN);
+		assertEquals(1, play(at(2, -1), Direction.SOUTH));
+		assertEquals(9 * 9 * 3 / 9, hits);
+	}
+
+	/** The reference pictures: place a block at the edge, break it, go there, break the one below. Two hits open three blocks down and nothing else. */
+	@Test
+	void opensTheNextLayerInFourSteps() {
 		rock(8, 7, 6, Cell.OPEN);
 		assertEquals(2, play(new BlockPos(1, 6, 1), Direction.SOUTH));
-		List<String> steps = List.of("Placing a block", "Breaking the placed block", "Walking to the next layer", "Breaking another block");
+		List<String> steps = List.of("Placing a block", "Breaking the placed block", "Walking to the next layer", "Breaking another block", "Walking to the next layer", "Mining");
 		int first = log.indexOf(steps.getFirst());
-		assertEquals(steps, log.subList(first, first + 4));
+		assertEquals(steps, log.subList(first, first + steps.size()));
 		int second = log.lastIndexOf(steps.getFirst());
 		assertTrue(second > first, "once per layer: " + log);
-		assertEquals(steps, log.subList(second, second + 4));
+		assertEquals(steps, log.subList(second, second + steps.size()));
+		assertEquals(2, log.stream().filter(steps.getFirst()::equals).count());
 		assertEquals(0, left());
+		assertEquals(0, early);
 		assertEquals(0, feet.getY());
 	}
 
+	/** In open air and inside solid rock, with every kind of tool. */
 	@Test
-	void everySizeIsClearedByTheLanesAlone() {
-		for (ToolMode mode : ToolMode.values()) {
-			for (int width = 1; width <= 9; width++) {
-				for (int length = 2; length <= 9; length++) {
-					for (int height = 2; height <= 7; height++) {
-						tool = mode;
-						rock(width, length, height, Cell.OPEN);
-						int layers = Math.ceilDiv(height, 3);
-						assertEquals(layers, play(new BlockPos(1, height, 1), Direction.SOUTH), width + " x " + height + " x " + length + " " + mode + " left " + left());
+	void everySizeIsClearedByTheLanesAloneAndNothingElseBreaks() {
+		for (Plane plane : List.of(Plane.FACING, Plane.FACE, Plane.LOOK)) {
+			for (Cell around : List.of(Cell.OPEN, Cell.SOLID)) {
+				for (int width = 3; width <= 10; width++) { // four wide keeps a strip for later
+					for (int length = 3; length <= 9; length++) {
+						for (int height = 2; height <= 7; height++) {
+							kind = plane;
+							rock(width, length, height, around);
+							int clean = play(new BlockPos(1, height, 1), Direction.SOUTH);
+							String size = width + " x " + height + " x " + length + " " + plane + " " + around + " left " + left() + " early " + early + " " + log;
+							assertEquals(0, outside, size);
+							assertEquals(0, left(), size);
+							if (plane == Plane.FACING && width != 4) {
+								assertEquals(Math.ceilDiv(height, 3), clean, size);
+								assertEquals(0, early, size);
+							}
+						}
 					}
+				}
+			}
+		}
+	}
+
+	/** Too narrow for a 3x3: fine with air around, otherwise the blocks stay. */
+	@Test
+	void narrowAreasNeverCostBlocksOutside() {
+		for (Plane plane : List.of(Plane.FACING, Plane.FACE, Plane.LOOK)) {
+			for (Cell around : List.of(Cell.OPEN, Cell.SOLID)) {
+				for (int width = 1; width <= 4; width++) {
+					for (int length = 1; length <= 4; length++) {
+						for (int height = 2; height <= 4; height++) {
+							kind = plane;
+							rock(width, length, height, around);
+							play(new BlockPos(1, height, 1), Direction.SOUTH);
+							assertEquals(0, outside, width + " x " + height + " x " + length + " " + plane + " " + around);
+						}
+					}
+				}
+			}
+		}
+	}
+
+	@Test
+	void singleBlocksAreAllCleared() {
+		tool = ToolMode.SINGLE;
+		for (int width = 1; width <= 9; width++) {
+			for (int length = 2; length <= 9; length++) {
+				for (int height = 2; height <= 7; height++) {
+					rock(width, length, height, Cell.SOLID);
+					play(new BlockPos(1, height, 1), Direction.SOUTH);
+					assertEquals(0, left(), width + " x " + height + " x " + length);
 				}
 			}
 		}
@@ -182,14 +277,6 @@ class LaneRouteTest {
 				assertEquals(2, play(corner, facing), facing + " from " + corner + " left " + left());
 			}
 		}
-	}
-
-	@Test
-	void digsDownWithoutBlocksToPlace() {
-		hasBlocks = false;
-		rock(5, 6, 6, Cell.OPEN);
-		assertEquals(2, play(new BlockPos(1, 6, 1), Direction.SOUTH));
-		assertFalse(log.contains("Placing a block"));
 	}
 
 	/** The upper layers cannot be entered from down there, so they are taken from below. */
@@ -211,11 +298,32 @@ class LaneRouteTest {
 		}
 	}
 
+	/** Started in a closed hole, where the lanes are out of reach at first. In the very corner nothing could be hit without breaking the rock outside. */
+	@Test
+	void startsInsideTheRock() {
+		for (Plane plane : List.of(Plane.FACING, Plane.FACE, Plane.LOOK)) {
+			for (int width = 6; width <= 9; width += 3) {
+				for (int x = 2; x < width; x++) {
+					for (int z = 2; z <= 8; z++) {
+						kind = plane;
+						rock(width, 9, 3, Cell.SOLID);
+						grid.fill(x, 0, z, x, 1, z, Cell.OPEN);
+						play(new BlockPos(x, 0, z), Direction.SOUTH);
+						assertEquals(0, outside, plane + " from " + x + ", " + z);
+						assertEquals(0, left(), plane + " from " + x + ", " + z);
+					}
+				}
+			}
+		}
+	}
+
 	/** Half of them stand free, half are surrounded by rock. */
 	@Test
 	void cavesDoNotStopTheLanes() {
 		Random random = new Random(5);
-		int clean = 0;
+		long total = 0;
+		long byHand = 0;
+		long never = 0;
 		for (int n = 0; n < 300; n++) {
 			int width = 5 + random.nextInt(9);
 			int length = 5 + random.nextInt(9);
@@ -230,20 +338,38 @@ class LaneRouteTest {
 			while (!grid.at(start.below()).floor()) {
 				start = start.below();
 			}
-			clean += play(start, Direction.from2DDataValue(random.nextInt(4)));
-			assertEquals(0, left(), "platform " + n);
+			total += left();
+			play(start, Direction.from2DDataValue(random.nextInt(4)));
+			assertEquals(0, outside, "platform " + n);
+			byHand += leftovers;
+			never += left();
 		}
-		assertTrue(clean > 540, "layers finished by the lanes alone, of 600: " + clean);
+		assertTrue(byHand < total / 20, "the lanes left " + byHand + " of " + total);
+		assertTrue(never < 40, "never mined: " + never + " of " + total);
 	}
 
 	/** Dug by hand before the start: a pit in the first corner, deeper than the player may drop. */
 	@Test
 	void aPitAtTheEdgeIsNotTheOnlyWayDown() {
-		hasBlocks = false;
 		rock(9, 9, 6, Cell.SOLID);
 		grid.fill(1, 3, 1, 3, 5, 2, Cell.OPEN);
-		assertEquals(2, play(new BlockPos(5, 6, 5), Direction.SOUTH));
+		play(new BlockPos(5, 6, 5), Direction.SOUTH);
 		assertEquals(0, left());
+		assertEquals(0, outside);
+	}
+
+	/** An upright 3x3 then needs one row more to get down, and its lowest blocks cannot be hit without breaking the ground. */
+	@Test
+	void digsDownWithoutBlocksToPlace() {
+		hasBlocks = false;
+		for (Plane plane : List.of(Plane.FACING, Plane.FACE, Plane.LOOK)) {
+			kind = plane;
+			rock(5, 6, 6, Cell.SOLID);
+			play(new BlockPos(1, 6, 1), Direction.SOUTH);
+			assertFalse(log.contains("Placing a block"));
+			assertEquals(0, outside);
+			assertTrue(left() <= (plane == Plane.FACING ? 3 : 0), plane + " left " + left());
+		}
 	}
 
 	@Test

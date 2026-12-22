@@ -14,8 +14,10 @@ import dev.areaminer.mining.Target;
 import dev.areaminer.mining.TargetSelector;
 import dev.areaminer.world.Area;
 import dev.areaminer.world.Cell;
+import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.phys.Vec3;
@@ -32,7 +34,7 @@ class MiningTest {
 	}
 
 	private static TargetSelector selector(TestGrid grid, ToolMode mode) {
-		return new TargetSelector(grid, AREA, 4.4, mode, Plane.FACE, Priority.NEAREST);
+		return new TargetSelector(grid, AREA, 4.4, mode, EnumSet.of(Plane.FACE), Priority.NEAREST);
 	}
 
 	@Test
@@ -109,17 +111,17 @@ class MiningTest {
 		TestGrid grid = tunnel().set(1, 2, 4, Cell.LAVA);
 		TargetSelector area = selector(grid, ToolMode.AREA_3X3);
 		Target centre = area.look(EYE, new BlockPos(0, 1, 3), Direction.SOUTH);
-		assertFalse(area.safe(EYE, FEET, centre), "the 3x3 would open the lava at its corner");
-		assertTrue(selector(grid, ToolMode.SINGLE).safe(EYE, FEET, centre), "one block alone does not touch it");
+		assertFalse(area.safe(centre.point().subtract(EYE), FEET, centre), "the 3x3 would open the lava at its corner");
+		assertTrue(selector(grid, ToolMode.SINGLE).safe(centre.point().subtract(EYE), FEET, centre), "one block alone does not touch it");
 		grid.set(1, 2, 4, Cell.WATER);
-		assertFalse(area.safe(EYE, FEET, centre));
+		assertFalse(area.safe(centre.point().subtract(EYE), FEET, centre));
 	}
 
 	@Test
 	void neverRemovesTheLastFloorUnderThePlayer() {
 		Area deep = Area.between(FEET.offset(-5, -3, -5), FEET.offset(5, 2, 5));
 		TestGrid grid = new TestGrid(Cell.OPEN).set(0, -1, 0, Cell.MINE);
-		TargetSelector selector = new TargetSelector(grid, deep, 4.4, ToolMode.SINGLE, Plane.FACE, Priority.NEAREST);
+		TargetSelector selector = new TargetSelector(grid, deep, 4.4, ToolMode.SINGLE, EnumSet.of(Plane.FACE), Priority.NEAREST);
 		assertNull(selector.select(EYE, FEET, Direction.DOWN, deep));
 		grid.set(0, -2, 0, Cell.SOLID);
 		assertNotNull(selector.select(EYE, FEET, Direction.DOWN, deep));
@@ -127,11 +129,46 @@ class MiningTest {
 		assertNull(selector.select(EYE, FEET, Direction.DOWN, deep));
 	}
 
+	/** Seen in the reference pictures: an upright 3x3 even when the top of a block is hit while looking steeply down. */
 	@Test
-	void lookPlaneFollowsTheViewInsteadOfTheFace() {
+	void everyKindOfToolHasItsOwnPlane() {
+		Vec3 steep = new Vec3(0.2, -3, 1);
+		Vec3 flat = new Vec3(0.2, -0.5, 1);
+		assertEquals(Direction.Axis.Z, MiningPattern.axis(Plane.FACING, steep, Direction.UP));
+		assertEquals(Direction.Axis.Y, MiningPattern.axis(Plane.LOOK, steep, Direction.UP));
+		assertEquals(Direction.Axis.Y, MiningPattern.axis(Plane.FACE, steep, Direction.UP));
+		assertEquals(Direction.Axis.Z, MiningPattern.axis(Plane.LOOK, flat, Direction.UP));
+		assertEquals(Direction.Axis.Y, MiningPattern.axis(Plane.FACE, flat, Direction.UP));
+	}
+
+	@Test
+	void neverHitsWhereTheAreaMightNotHoldTheWholeHit() {
+		Area narrow = Area.between(FEET.offset(-1, 0, 3), FEET.offset(1, 2, 6));
+		TargetSelector selector = new TargetSelector(tunnel(), narrow, 4.4, ToolMode.AREA_3X3, EnumSet.of(Plane.FACE), Priority.NEAREST);
+		assertEquals(new BlockPos(0, 1, 3), selector.select(EYE, FEET, Direction.SOUTH, narrow).pos());
+		Area side = Area.between(FEET.offset(0, 0, 3), FEET.offset(2, 2, 6));
+		selector = new TargetSelector(tunnel(), side, 4.4, ToolMode.AREA_3X3, EnumSet.of(Plane.FACE), Priority.NEAREST);
+		assertEquals(new BlockPos(1, 1, 3), selector.select(EYE, FEET, Direction.SOUTH, side).pos(), "off to the side, so that the edge column stays");
+		Area low = Area.between(FEET.offset(-1, 0, 3), FEET.offset(1, 1, 6));
+		selector = new TargetSelector(tunnel(), low, 4.4, ToolMode.AREA_3X3, EnumSet.of(Plane.FACE), Priority.NEAREST);
+		assertNull(selector.select(EYE, FEET, Direction.SOUTH, low), "two high under a ceiling has no room for a 3x3");
+	}
+
+	@Test
+	void findsOutTheKindOfToolFromWhatBreaks() {
 		Target top = new Target(new BlockPos(0, 0, 4), Direction.UP, new Vec3(0.5, 1, 4.5));
-		TargetSelector look = new TargetSelector(tunnel(), AREA, 4.4, ToolMode.AREA_3X3, Plane.LOOK, Priority.NEAREST);
-		assertTrue(look.breaks(EYE, top).stream().allMatch(p -> p.getZ() == 4));
-		assertTrue(selector(tunnel(), ToolMode.AREA_3X3).breaks(EYE, top).stream().allMatch(p -> p.getY() == 0));
+		Vec3 steep = new Vec3(0.2, -3, 1);
+		for (Plane kind : List.of(Plane.FACING, Plane.FACE)) {
+			TestGrid grid = tunnel();
+			Set<Plane> planes = EnumSet.of(Plane.FACING, Plane.FACE, Plane.LOOK);
+			TargetSelector selector = new TargetSelector(grid, AREA, 4.4, ToolMode.AREA_3X3, planes, Priority.NEAREST);
+			TargetSelector.Hit hit = selector.hit(steep, top);
+			assertEquals(15, hit.breaks().size(), "both planes may go");
+			grid.set(0, 0, 4, Cell.OPEN);
+			assertFalse(TargetSelector.learn(grid, planes, hit), "the block that was hit says nothing");
+			MiningPattern.plane(top.pos(), MiningPattern.axis(kind, steep, Direction.UP)).forEach(p -> grid.set(p.getX(), p.getY(), p.getZ(), Cell.OPEN));
+			assertTrue(TargetSelector.learn(grid, planes, hit));
+			assertEquals(kind == Plane.FACING ? Set.of(Plane.FACING) : Set.of(Plane.FACE, Plane.LOOK), planes);
+		}
 	}
 }

@@ -155,11 +155,7 @@ public final class Walker {
 	private void stroll(Minecraft mc, LocalPlayer player, Grid grid, Vec3 delta) {
 		Vec3 side = new Vec3(-delta.z, 0, delta.x).normalize().scale(SWAY * Math.sin(ticks * 0.07));
 		Vec3 here = player.position();
-		Vec3 way = delta.add(side);
-		if (Math.min(Math.abs(delta.x), Math.abs(delta.z)) < 1 && Math.max(Math.abs(delta.x), Math.abs(delta.z)) > 0.5) {
-			// Almost in line, as in a lane: steer back to the middle at once. Otherwise the drift of many short walks adds up.
-			way = Math.abs(delta.x) > Math.abs(delta.z) ? new Vec3(Math.signum(delta.x) / PULL, 0, way.z) : new Vec3(way.x, 0, Math.signum(delta.z) / PULL);
-		}
+		Vec3 way = inLine(delta, delta.add(side));
 		if (!straight(grid, here, here.add(way)) || !straight(grid, here.add(way), here.add(delta))) {
 			way = delta;
 		}
@@ -187,15 +183,42 @@ public final class Walker {
 			restPitch = pitch;
 		}
 		camera.aim(player, restYaw + drift, restPitch + nod);
+		if (Math.abs(press(mc, player, heading)) >= 112.5) {
+			stuck = Math.max(0, stuck - 1); // still turning
+		}
+	}
+
+	/** Walks to a spot straight ahead on open floor and leaves the view alone, for walking while mining. */
+	public void follow(Minecraft mc, Grid grid, BlockPos pos) {
+		Vec3 here = mc.player.position();
+		Vec3 delta = Vec3.atBottomCenterOf(pos).subtract(here);
+		double distance = delta.horizontalDistance();
+		if (Math.abs(delta.y) < 0.1 && distance > 0.25 && straight(grid, here, here.add(delta.scale(Math.min(1, 1 / distance))))) {
+			press(mc, mc.player, yaw(inLine(delta, delta)));
+		}
+	}
+
+	/** Almost in line, as in a lane: steer back to the middle at once. Otherwise the drift of many short walks adds up. */
+	private static Vec3 inLine(Vec3 delta, Vec3 way) {
+		if (Math.min(Math.abs(delta.x), Math.abs(delta.z)) >= 1 || Math.max(Math.abs(delta.x), Math.abs(delta.z)) <= 0.5) {
+			return way;
+		}
+		return Math.abs(delta.x) > Math.abs(delta.z) ? new Vec3(Math.signum(delta.x) / PULL, 0, way.z) : new Vec3(way.x, 0, Math.signum(delta.z) / PULL);
+	}
+
+	/**
+	 * Presses the forward and side keys that lead towards {@code heading}.
+	 * @return how far the view is off
+	 */
+	private static float press(Minecraft mc, LocalPlayer player, float heading) {
 		float turn = Mth.wrapDegrees(heading - player.getYRot());
 		if (Math.abs(turn) < 67.5) {
 			Keys.hold(mc.options.keyUp);
 		}
 		if (Math.abs(turn) > 22.5 && Math.abs(turn) < 112.5) {
 			Keys.hold(turn > 0 ? mc.options.keyRight : mc.options.keyLeft);
-		} else if (Math.abs(turn) >= 112.5) {
-			stuck = Math.max(0, stuck - 1); // still turning
 		}
+		return turn;
 	}
 
 	/** Edges, climbs and drops: face the next block and take it straight. */

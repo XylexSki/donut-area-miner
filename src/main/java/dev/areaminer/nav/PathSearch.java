@@ -50,22 +50,28 @@ public final class PathSearch {
 	private final PriorityQueue<Node> queue = new PriorityQueue<>((a, b) -> Double.compare(a.cost, b.cost));
 	private final Map<BlockPos, Double> best = new HashMap<>();
 	private final BlockPos destination;
+	private final boolean patching;
+	private int remaining;
 	private Node goal;
 	private Target target;
 
 	/** @param within the part of the selector's area to search for blocks */
 	public PathSearch(TargetSelector selector, Area within, BlockPos start, Rules rules) {
-		this(selector, within, start, rules, null);
+		this(selector, within, start, rules, null, false);
 	}
 
-	/** @param destination the exact spot to walk to, or null for any spot from which a block can be mined */
-	public PathSearch(TargetSelector selector, Area within, BlockPos start, Rules rules, BlockPos destination) {
+	/**
+	 * @param destination the exact spot to walk to, or null for any spot from which a block can be mined
+	 * @param patching look for an empty place for a {@link Patch} instead of a block
+	 */
+	public PathSearch(TargetSelector selector, Area within, BlockPos start, Rules rules, BlockPos destination, boolean patching) {
 		this.grid = selector.grid();
 		this.within = within;
 		this.walkable = within.inflate(MARGIN);
 		this.selector = selector;
 		this.rules = rules;
 		this.destination = destination;
+		this.patching = patching;
 		this.scan = destination != null ? Collections.emptyIterator() : BlockPos.betweenClosed(within.min(), within.max()).iterator();
 		add(new Node(start.immutable(), null, null, 0));
 	}
@@ -75,8 +81,11 @@ public final class PathSearch {
 		long begin = System.nanoTime();
 		while (scan.hasNext()) {
 			BlockPos pos = scan.next();
-			if (grid.at(pos) == Cell.MINE && touchesOpen(pos)) {
-				exposed.add(pos.immutable());
+			if (grid.at(pos) == Cell.MINE) {
+				remaining++;
+				if (touchesOpen(pos)) {
+					exposed.add(pos.immutable());
+				}
 			}
 			if (System.nanoTime() - begin > nanos) {
 				return State.RUNNING;
@@ -117,9 +126,9 @@ public final class PathSearch {
 		return target;
 	}
 
-	/** Mineable blocks next to open space. After NONE these are the ones that could not be reached safely. */
+	/** Mineable blocks. After NONE these are the ones that could not be reached safely. */
 	public int remaining() {
-		return exposed.size();
+		return remaining;
 	}
 
 	private boolean touchesOpen(BlockPos pos) {
@@ -136,7 +145,7 @@ public final class PathSearch {
 		double near = selector.reach() + 1;
 		for (BlockPos pos : exposed) {
 			if (pos.distToCenterSqr(eye) < near * near) {
-				return selector.select(eye, feet, Direction.NORTH, within);
+				return patching ? selector.patch(eye, feet, within, rules.blocked) : selector.select(eye, feet, Direction.NORTH, within);
 			}
 		}
 		return null;

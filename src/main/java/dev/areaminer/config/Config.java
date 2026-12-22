@@ -46,7 +46,7 @@ public final class Config {
 	}
 
 	public enum Plane {
-		FACE("Block face"), LOOK("Look direction");
+		AUTO("Auto"), FACING("Always upright"), FACE("Block face"), LOOK("Look direction");
 
 		private final String label;
 
@@ -194,10 +194,11 @@ public final class Config {
 	// ---- Mining ----
 	public static final Choice<ToolMode> TOOL_MODE = add("Mining", new Choice<>("tool_mode", "Tool mode", ToolMode.AREA_3X3,
 			"3x3 tool: break one block and let the server or item clear the other eight. Single block: break every block one by one."));
-	public static final Choice<Plane> PLANE = add("Mining", new Choice<>("plane", "3x3 plane", Plane.FACE,
-			"What the 3x3 lines up with: the block face you hit, or the direction you look. Change it if the wrong layer breaks."));
+	public static final Choice<Plane> PLANE = add("Mining", new Choice<>("tool_plane", "3x3 plane", Plane.AUTO,
+			"How your tool lines up its 3x3. Auto: only make hits that stay inside the area for every kind of tool, and find out which one you have. "
+					+ "Always upright: a wall across the way you face, even when you hit the floor. Block face: flat on the face you hit. Look direction: across your view, flat when you look down."));
 	public static final Num SETTLE = add("Mining", new Num("settle_ticks", "3x3 update wait", 4, 0, 20, 1,
-			"Ticks to wait after a break so the server can remove the other blocks before the next target is picked. Your ping is added to it. Raise it if single blocks are hit that were about to go."));
+			"Extra ticks the server gets to remove the other blocks of a 3x3 before the mod hits them again. Your ping is added to it. Mining goes on meanwhile."));
 	public static final Choice<Pattern> PATTERN = add("Mining", new Choice<>("pattern", "Mining pattern", Pattern.LANES,
 			"Lanes: up one lane and down the next, layer by layer from the top. Nearest: always the closest block. Lanes needs Auto move."));
 	public static final Num FLAT_DEPTH = add("Mining", new Num("flat_depth", "Flat area depth", 3, 1, 60, 1,
@@ -229,7 +230,7 @@ public final class Config {
 	public static final Bool BRIDGE = add("Navigation", new Bool("bridge", "Bridges and steps", true,
 			"Place support blocks to cross gaps or climb two-high ledges."));
 	public static final Num MAX_DROP = add("Navigation", new Num("max_drop", "Max drop", 1, 0, 3, 1,
-			"Highest ledge to walk down. A drop above 1 may leave no way back up."));
+			"Highest ledge to walk down. A drop above 1 may leave no way back up. Going down to the next layer or to the last blocks may take 3, which does not hurt."));
 	public static final Num HAZARD = add("Navigation", new Num("hazard_distance", "Hazard distance", 1, 0, 3, 1,
 			"Blocks to stay away from lava, fire, cactus and other harmful blocks while walking."));
 	public static final Bool SNEAK = add("Navigation", new Bool("sneak_ledges", "Sneak at ledges", true,

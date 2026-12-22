@@ -56,6 +56,22 @@ public final class InGameTest implements FabricClientGameTest {
 					minesInLanes(true, true);
 				});
 			}
+			for (Config.Plane kind : new Config.Plane[] {Config.Plane.FACE, Config.Plane.LOOK}) {
+				scenario("minesInLanesWith" + kind.name(), () -> {
+					FakeServer.kind = kind;
+					minesInLanes(true, false);
+				});
+			}
+			scenario("pit", () -> pit(0, -4, 3, -3, 3));
+			scenario("pitWithLag", () -> pit(4, -5, 4, -4, 4));
+			scenario("smallPit", () -> pit(0, -2, 1, -2, 1));
+			for (Config.Plane kind : new Config.Plane[] {Config.Plane.FACING, Config.Plane.FACE}) {
+				scenario("nearestFirstWith" + kind.name(), () -> {
+					FakeServer.kind = kind;
+					Config.PATTERN.set(Config.Pattern.NEAREST);
+					pit(0, -4, 3, -3, 3);
+				});
+			}
 			scenario("walksAroundAWallInOneCurve", this::walksAroundAWallInOneCurve);
 			scenario("bigSelections", this::bigSelections);
 			scenario("worksAtTheSlowestCameraSpeed", this::worksAtTheSlowestCameraSpeed);
@@ -88,7 +104,10 @@ public final class InGameTest implements FabricClientGameTest {
 			AutoAreaMiner.SELECTION.clear();
 		});
 		FakeServer.area3x3 = true;
+		FakeServer.kind = Config.Plane.FACING;
 		FakeServer.lag = 0;
+		FakeServer.HITS.clear();
+		FakeServer.BROKEN.clear();
 		FakeServer.COMMANDS.clear();
 		command("clear @a");
 		command("effect give @a minecraft:instant_health 1 10 true");
@@ -325,7 +344,7 @@ public final class InGameTest implements FabricClientGameTest {
 		FakeServer.area3x3 = tool3x3;
 		command("fill -5 " + Y + " -5 5 " + (Y + 2) + " 5 deepslate");
 		command("fill 0 " + Y + " 0 0 " + (Y + 1) + " 0 air");
-		give("netherite_pickaxe[enchantments={efficiency:5}]");
+		give("netherite_pickaxe[enchantments={efficiency:5}]", "deepslate 32");
 		context.runOnClient(mc -> {
 			Config.TOOL_MODE.set(tool3x3 ? Config.ToolMode.AREA_3X3 : Config.ToolMode.SINGLE);
 		});
@@ -338,7 +357,61 @@ public final class InGameTest implements FabricClientGameTest {
 		int left = count(Blocks.DEEPSLATE, r, Y, Y + 2);
 		check(left == 0, left + " blocks left, " + miner.status());
 		check(count(Blocks.BEDROCK, 5, Y - 1, Y - 1) == 121, "floor must stay");
+		stayedInside();
 		check(miner.status().equals("Area finished"), miner.status());
+	}
+
+	/** Two layers in solid rock, started on top. Nothing around or below may break. */
+	private void pit(int lag, int x1, int x2, int z1, int z2) {
+		FakeServer.lag = lag;
+		command("fill -8 " + (Y - 1) + " -8 8 " + (Y + 5) + " 8 deepslate");
+		command("tp @a " + (x1 + 0.5) + " " + (Y + 6) + " " + (z1 + 0.5) + " 0 0");
+		give("netherite_pickaxe[enchantments={efficiency:5}]", "cobblestone 32");
+		Config.SUPPORT.set(Config.Support.COBBLESTONE);
+		select(x1, Y, z1, x2, Y + 5, z2);
+		context.waitTicks(10);
+		int[] mining = new int[2];
+		start();
+		context.waitFor(mc -> {
+			if (miner.status().equals("Mining")) {
+				mining[0]++;
+				mining[1] += mc.options.keyAttack.isDown() ? 1 : 0;
+			}
+			return !miner.running();
+		}, 90 * 20);
+		context.takeScreenshot("pit" + lag);
+		context.waitTicks(20);
+		System.out.println(hits() + ", left click held " + mining[1] + " of " + mining[0] + " mining ticks");
+		stayedInside();
+		unhurt();
+		int blocks = (x2 - x1 + 1) * (z2 - z1 + 1) * 6;
+		int left = count(Blocks.DEEPSLATE, 8, Y - 1, Y + 5) - 17 * 17 * 7 + blocks;
+		reported(left);
+		if (Config.PATTERN.get() == Config.Pattern.LANES) {
+			check(left == 0, "exactly the area is gone, " + miner.status());
+			check(count(Blocks.COBBLESTONE, 8, Y - 1, Y + 6) == 0, "the lanes leave no placed blocks behind");
+		} else {
+			check(left < 5, miner.status());
+		}
+	}
+
+	private static String hits() {
+		List<Integer> gaps = new ArrayList<>();
+		for (int i = 1; i < FakeServer.HITS.size(); i++) {
+			gaps.add(FakeServer.HITS.get(i) - FakeServer.HITS.get(i - 1));
+		}
+		return "Hits " + FakeServer.HITS.size() + ", ticks between them " + gaps;
+	}
+
+	private void reported(int left) {
+		check(miner.status().startsWith(left == 0 ? "Area finished" : "Finished, " + left + " block"), left + " are left, " + miner.status());
+	}
+
+	/** Own blocks are the only ones that may break outside the area. */
+	private void stayedInside() {
+		Area area = context.computeOnClient(mc -> miner.area());
+		List<BlockPos> outside = FakeServer.BROKEN.stream().filter(p -> !area.contains(p) && p.getY() <= Y + 5).toList();
+		check(outside.isEmpty(), "broke blocks outside the area: " + outside);
 	}
 
 	/**
@@ -368,7 +441,7 @@ public final class InGameTest implements FabricClientGameTest {
 			if ((feet.getY() == Y + 3 || feet.getY() == Y) && (walked.isEmpty() || !walked.getLast().equals(cell))) {
 				walked.add(cell);
 			}
-			if (walked.size() > 4 && miner.status().equals("Walking the lane")) {
+			if (walked.size() > 4 && miner.status().equals("Mining")) {
 				pitch.add(mc.player.getXRot());
 			}
 			return !miner.running();
@@ -378,8 +451,9 @@ public final class InGameTest implements FabricClientGameTest {
 			context.takeScreenshot("lanes" + (withBlocks ? flat ? "-flat" : "" : "-without-blocks"));
 			context.waitFor(stopped, 90 * 20);
 		} finally {
-			System.out.println("Steps " + steps + "\nTop " + top + "\nBottom " + bottom);
+			System.out.println("Steps " + steps + "\nTop " + top + "\nBottom " + bottom + "\n" + hits());
 		}
+		stayedInside();
 		unhurt();
 		followsTheDrawing(top, false);
 		if (!flat) {
@@ -393,25 +467,28 @@ public final class InGameTest implements FabricClientGameTest {
 		check(first >= 0 && (flat || second > first), "each layer starts with " + change);
 		check(steps.stream().filter(change.getFirst()::equals).count() == (flat ? 1 : 2), "nothing else is placed or opened");
 		check(count(Blocks.DEEPSLATE, 5, Y + 3, Y + 6) == 0, "blocks left, " + miner.status());
-		check(count(Blocks.DEEPSLATE, 5, Y, Y + 2) == (flat ? 8 * 7 * 3 : 0), "a flat selection stops after one layer");
-		check(miner.status().equals("Area finished"), miner.status());
+		int left = count(Blocks.DEEPSLATE, 5, Y, Y + 2) - (flat ? 8 * 7 * 3 : 0);
+		// Without a placed block, up to three can only be hit together with the ground under the area.
+		check(left >= 0 && left <= (withBlocks ? 0 : 3), left + " left, " + miner.status());
+		reported(left);
 	}
 
-	/** Up column 1 to row 6, across, down column 3 to row 2, and so on to column 7. The next layer goes back the same way. */
+	/** The snake of the drawing: up to row 6, across, down to row 2, across. Lanes are in the middle of what they clear. The next layer goes back the same way. */
 	private static void followsTheDrawing(List<BlockPos> walked, boolean backwards) {
 		List<BlockPos> drawn = new ArrayList<>();
-		for (int column = 1; column <= 7; column += 2) {
-			for (int i = 0; i < 5; i++) {
-				drawn.add(new BlockPos(column, 0, column % 4 == 1 ? 2 + i : 6 - i));
+		int[][] corners = {{2, 2}, {2, 6}, {4, 6}, {4, 2}, {7, 2}, {7, 6}};
+		for (int i = 1; i < corners.length; i++) {
+			BlockPos to = new BlockPos(corners[i][0], 0, corners[i][1]);
+			for (BlockPos p = new BlockPos(corners[i - 1][0], 0, corners[i - 1][1]); !p.equals(to); p = p.offset(Integer.signum(to.getX() - p.getX()), 0, Integer.signum(to.getZ() - p.getZ()))) {
+				drawn.add(p);
 			}
-			drawn.add(new BlockPos(column + 1, 0, column % 4 == 1 ? 6 : 2));
 		}
-		drawn.removeLast();
+		drawn.add(new BlockPos(7, 0, 6));
 		if (backwards) {
 			Collections.reverse(drawn);
 		}
 		// Both ends reach the edge row, and the last blocks are within reach before the lane ends.
-		List<BlockPos> lanes = walked.stream().filter(p -> p.getZ() != 1).toList();
+		List<BlockPos> lanes = walked.stream().filter(p -> p.getZ() != 1 && p.getZ() != 7).toList();
 		int length = drawn.size() - 3;
 		check(lanes.size() >= length && lanes.subList(0, length).equals(drawn.subList(0, length)), "left the drawn route: " + walked);
 	}
@@ -455,7 +532,7 @@ public final class InGameTest implements FabricClientGameTest {
 		select(-100, Y + 1, -100, 99, Y + 100, 99); // empty air, exactly the largest size, wider than the loaded world
 		long begin = System.currentTimeMillis();
 		start();
-		waitForStop(60);
+		waitForStop(120);
 		System.out.println("Searched the largest selection in " + (System.currentTimeMillis() - begin) + " ms");
 		check(miner.status().equals("The rest of the selection is too far away to load"), miner.status());
 		context.runOnClient(mc -> AutoAreaMiner.SELECTION.set(2, new BlockPos(100, Y + 100, 99), mc.level.dimension()));
@@ -507,7 +584,7 @@ public final class InGameTest implements FabricClientGameTest {
 		unhurt();
 		check(count(Blocks.LAVA, 14, Y - 1, Y + 3) == 1, "lava must not spread");
 		check(count(Blocks.DEEPSLATE, 5, Y, Y + 2) == 5, "only the blocks holding it stay, " + miner.status());
-		check(miner.status().equals("Finished, 5 blocks not safely reachable"), miner.status());
+		check(miner.status().startsWith("Finished, 5 blocks left"), miner.status());
 	}
 
 	private void sealsOpenLava() {

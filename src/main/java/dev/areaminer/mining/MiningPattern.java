@@ -1,15 +1,27 @@
 package dev.areaminer.mining;
 
+import dev.areaminer.config.Config.Plane;
 import dev.areaminer.world.Cell;
 import dev.areaminer.world.Grid;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.world.phys.Vec3;
 
 /** The 3x3 shape. */
 public final class MiningPattern {
 	private MiningPattern() {
+	}
+
+	/** The direction the 3x3 of such a tool faces when {@code face} is hit while looking along {@code look}. */
+	public static Direction.Axis axis(Plane plane, Vec3 look, Direction face) {
+		return switch (plane) {
+			case FACE -> face.getAxis();
+			case LOOK -> Direction.getApproximateNearest(look).getAxis();
+			case FACING -> Math.abs(look.x) > Math.abs(look.z) ? Direction.Axis.X : Direction.Axis.Z;
+			case AUTO -> throw new IllegalArgumentException("Auto stands for the other three");
+		};
 	}
 
 	/** Nine positions in the plane at right angles to {@code normal}, top row first. */

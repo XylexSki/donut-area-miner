@@ -12,10 +12,13 @@ import dev.areaminer.command.Home;
 import dev.areaminer.command.Shop;
 import dev.areaminer.command.Webhook;
 import dev.areaminer.config.Config;
+import dev.areaminer.config.Config.Plane;
 import dev.areaminer.config.Setting;
+import dev.areaminer.mining.MiningPattern;
 import dev.areaminer.mining.Target;
 import dev.areaminer.mining.TargetSelector;
 import dev.areaminer.nav.LaneRoute;
+import dev.areaminer.nav.Patch;
 import dev.areaminer.nav.PathSearch;
 import dev.areaminer.nav.Walker;
 import dev.areaminer.world.Area;
@@ -23,8 +26,10 @@ import dev.areaminer.world.Cell;
 import dev.areaminer.world.Grid;
 import dev.areaminer.world.Selection;
 import dev.areaminer.world.WorldGrid;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.PlayerInfo;
@@ -36,6 +41,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.util.Mth;
 import net.minecraft.util.Util;
+import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -55,6 +61,8 @@ public final class Automation {
 	private static final int MAX_BLOCKED = 6;
 	private static final int MAX_AIM_TICKS = 20;
 	private static final int MAX_RETRIES = 2;
+	/** How long the other blocks of a 3x3 count as gone while the server has not removed them yet. */
+	private static final int PENDING_TICKS = 10;
 
 	private final CameraController camera = new CameraController();
 	private final InventoryMover mover = new InventoryMover();
@@ -80,9 +88,17 @@ public final class Automation {
 	private String targetStatus = "Mining";
 	private int aimTicks;
 	private int mineTicks;
+	/** Where to walk while mining the target. */
+	private BlockPos pace;
+	private TargetSelector.Hit hit;
+	/** The view the server knows about. It is one tick behind when a block is hit. */
+	private Vec3 sentLook = Vec3.ZERO;
 	private int settle;
 	private BlockPos seal;
 	private PathSearch search;
+	/** True while looking for a place for a {@link Patch}, because nothing can be hit directly any more. */
+	private boolean patching;
+	private Patch patch;
 	private int searchRange;
 	private int blockedPaths;
 	private int retries;
@@ -90,6 +106,10 @@ public final class Automation {
 	/** Position to the tick when it may be tried again. */
 	private final Map<BlockPos, Integer> skipped = new HashMap<>();
 	private final Map<BlockPos, Integer> breakCounts = new HashMap<>();
+	/** Blocks a hit is about to clear, to the tick when they count as real again. */
+	private final Map<BlockPos, Integer> pending = new HashMap<>();
+	/** The kinds of 3x3 tool this may still be. */
+	private final Set<Plane> planes = EnumSet.noneOf(Plane.class);
 
 	public boolean running() {
 		return running;
@@ -174,6 +194,7 @@ public final class Automation {
 		retries = 0;
 		skipped.clear();
 		breakCounts.clear();
+		resetPlanes();
 		placer.reset();
 		home.reset();
 		shop.reset();
@@ -225,6 +246,7 @@ public final class Automation {
 			run(mc, mc.player);
 		} finally {
 			Keys.apply(mc);
+			sentLook = mc.player.getViewVector(1);
 		}
 	}
 
@@ -235,6 +257,7 @@ public final class Automation {
 		placer.tickCooldown();
 		if (Setting.revision != revision) {
 			revision = Setting.revision;
+			resetPlanes();
 			forgetPlan();
 		}
 		boolean turned = camera.takePlayerMoved();
@@ -293,20 +316,26 @@ public final class Automation {
 	}
 
 	private void work(Minecraft mc, LocalPlayer player, BlockPos feet) {
-		Grid grid = new WorldGrid(level, player.getInventory().getItem(toolSlot), this::leaveAlone);
+		Grid world = new WorldGrid(level, player.getInventory().getItem(toolSlot), this::leaveAlone);
+		if (hit != null && TargetSelector.learn(world, planes, hit)) {
+			AutoAreaMiner.debug("This tool can be {}", planes);
+			hit = null;
+			settle = 0;
+		}
+		if (target != null) {
+			// The one own block we ever hit is the one placed to open the next layer.
+			Cell cell = world.at(target.pos());
+			if (placer.isOwn(target.pos()) ? cell.passable() : cell != Cell.MINE) {
+				finishBreak(mc, world, target.pos());
+			}
+		}
+		pending.values().removeIf(until -> until <= ticks);
+		Grid grid = pending.isEmpty() ? world : pos -> pending.containsKey(pos) ? Cell.OPEN : world.at(pos);
 		double reach = player.blockInteractionRange() - 0.1;
 		LaneRoute lanes = route();
 		// One layer at a time, so that a hit does not break the floor of the layer being mined.
-		Area scope = lanes == null ? area : lanes.layer();
-		TargetSelector selector = new TargetSelector(grid, scope, reach, Config.TOOL_MODE.get(), Config.PLANE.get(), Config.PRIORITY.get());
-
-		if (target != null) {
-			// The one own block we ever hit is the one placed to open the next layer.
-			Cell cell = grid.at(target.pos());
-			if (placer.isOwn(target.pos()) ? cell.passable() : cell != Cell.MINE) {
-				finishBreak(mc, target.pos());
-			}
-		}
+		Area scope = lanes == null ? area : lanes.scope();
+		TargetSelector selector = new TargetSelector(grid, lanes == null ? area : lanes.rest(), reach, Config.TOOL_MODE.get(), planes, Config.PRIORITY.get());
 		if (settle > 0) {
 			settle--;
 			return;
@@ -315,30 +344,35 @@ public final class Automation {
 			sealFluid(mc, grid);
 			return;
 		}
+		if (pending.containsKey(feet.below())) {
+			return; // about to fall
+		}
 		LaneRoute.Move move = null;
-		Vec3 eye = player.getEyePosition();
+		// Sneaking at an edge lowers the eyes. Plan for standing, or what is seen from there is lost again on getting up.
+		Vec3 eye = player.position().add(0, player.getEyeHeight(Pose.STANDING), 0);
 		if (player.onGround()) {
 			if (Config.USE_HOME.get() && (lanes == null || feet.getY() == scope.min().getY()) && !PathSearch.dangerous(grid, feet, Math.max(1, Config.HAZARD.asInt()))) {
 				home.checkpoint(mc, feet);
 			}
 			if (target != null) {
 				target = selector.look(eye, target.pos(), target.face().getOpposite());
-				if (target != null && !selector.safe(eye, feet, target)) {
+				if (target != null && !selector.safe(target.point().subtract(eye), feet, target)) {
 					target = null;
 				}
 			}
 			if (target == null) {
 				boolean canPlace = Config.TOOL_MODE.get() == Config.ToolMode.AREA_3X3 && Placer.hasSupport(player.getInventory());
-				move = lanes == null ? null : lanes.next(selector, eye, feet, canPlace);
+				move = patch != null ? patch.next(selector, eye, feet) : lanes == null ? null : lanes.next(selector, world, eye, feet, canPlace);
 				target = move != null ? move.target() : selector.select(eye, feet, Direction.getApproximateNearest(player.getViewVector(1)), scope);
 				targetStatus = move != null ? move.status() : "Mining";
+				pace = move != null ? move.pos() : feet;
 				aimTicks = 0;
 				mineTicks = 0;
 			}
 			if (target != null) {
 				walker.cancel();
 				search = null;
-				mine(mc, player);
+				mine(mc, player, selector, feet);
 				return;
 			}
 			seal = Config.SEAL.get() && Placer.hasSupport(player.getInventory()) ? findSeal(player, grid, reach) : null;
@@ -356,20 +390,27 @@ public final class Automation {
 		walk(mc, player, grid, selector, feet, lanes, move, scope);
 	}
 
-	private void mine(Minecraft mc, LocalPlayer player) {
+	/** Holds the attack key for as long as the crosshair is on a block that may be hit, and keeps walking along the lane meanwhile. */
+	private void mine(Minecraft mc, LocalPlayer player, TargetSelector selector, BlockPos feet) {
 		setStatus(targetStatus);
 		if (player.getInventory().getSelectedSlot() != toolSlot) {
 			player.getInventory().setSelectedSlot(toolSlot);
 		}
-		boolean onTarget = player.pick(player.blockInteractionRange(), 1, false) instanceof BlockHitResult hit
-				&& hit.getType() == HitResult.Type.BLOCK && hit.getBlockPos().equals(target.pos()) && hit.getDirection() == target.face();
+		BlockHitResult seen = player.pick(player.blockInteractionRange(), 1, false) instanceof BlockHitResult block && block.getType() == HitResult.Type.BLOCK ? block : null;
+		Vec3 look = player.getViewVector(1);
+		boolean onTarget = seen != null && seen.getBlockPos().equals(target.pos()) && seen.getDirection() == target.face() && selector.safe(look, feet, target)
+				&& planes.stream().allMatch(plane -> MiningPattern.axis(plane, look, target.face()) == MiningPattern.axis(plane, sentLook, target.face()));
 		// Already on it: leave the camera alone instead of centring on every block.
 		boolean aimed = onTarget || camera.aimAt(player, target.point());
 		if (onTarget && screenCooldown == 0) {
 			Keys.hold(mc.options.keyAttack);
 			mineTicks++;
-		} else if (aimed) {
+			hit = selector.hit(look, target);
+		} else if (aimed && (seen == null || !pending.containsKey(seen.getBlockPos()))) {
 			aimTicks++; // looking straight at it, yet something is in the way
+		}
+		if (!pace.equals(feet)) {
+			walker.follow(mc, selector.grid(), pace);
 		}
 		float progress = level.getBlockState(target.pos()).getDestroyProgress(player, level, target.pos());
 		if (aimTicks > MAX_AIM_TICKS || mineTicks > 40 + 1.5 / Math.max(progress, 0.001)) {
@@ -379,15 +420,30 @@ public final class Automation {
 		}
 	}
 
-	private void finishBreak(Minecraft mc, BlockPos pos) {
+	private void finishBreak(Minecraft mc, Grid world, BlockPos pos) {
 		target = null;
 		mined++;
 		blockedPaths = 0;
-		settle = Config.TOOL_MODE.get() == Config.ToolMode.AREA_3X3 ? Config.SETTLE.asInt() + pingTicks(mc) : 0;
+		patch = null;
+		int delay = Config.SETTLE.asInt() + pingTicks(mc);
+		if (hit == null || !hit.target().pos().equals(pos)) {
+			hit = null;
+		} else if (hit.clues().isEmpty()) {
+			// It is clear what goes, so go on at once as if it was gone already.
+			hit.breaks().stream().filter(other -> world.at(other) == Cell.MINE).forEach(other -> pending.put(other, ticks + PENDING_TICKS + delay));
+			hit = null;
+		} else {
+			settle = delay;
+		}
 		// Blocks that keep coming back mean a protected area or a generator.
 		if (breakCounts.merge(pos, 1, Integer::sum) >= MAX_REBREAKS) {
 			skipped.put(pos, Integer.MAX_VALUE);
 		}
+	}
+
+	private void resetPlanes() {
+		planes.clear();
+		planes.addAll(Config.PLANE.get() == Plane.AUTO ? EnumSet.complementOf(EnumSet.of(Plane.AUTO)) : EnumSet.of(Config.PLANE.get()));
 	}
 
 	/** The other eight blocks vanish only after a round trip to the server. Capped at a second, because servers can report anything. */
@@ -438,7 +494,9 @@ public final class Automation {
 			}
 			switch (walker.tick(mc, grid, toolSlot)) {
 				case BLOCKED -> {
-					skipped.put(walker.next(), ticks + SKIP_TICKS);
+					if (pending.isEmpty()) {
+						skipped.put(walker.next(), ticks + SKIP_TICKS);
+					}
 					walker.cancel();
 					if (++blockedPaths >= MAX_BLOCKED) {
 						stop(mc, "Stuck, no safe way forward", true);
@@ -454,15 +512,22 @@ public final class Automation {
 			return;
 		}
 		if (move != null && move.pos().equals(feet)) {
+			if (!pending.isEmpty()) {
+				return;
+			}
 			AutoAreaMiner.debug("Nothing to do at {} for: {}", feet, move.status());
-			lanes.failed(feet);
+			failed(lanes, feet);
 			return;
 		}
 		setStatus(move != null ? move.status() : "Looking for blocks");
+		Area within = patching && lanes != null ? lanes.now() : scope;
 		if (search == null) {
 			boolean canPlace = Config.BRIDGE.get() && Placer.hasSupport(player.getInventory());
-			PathSearch.Rules rules = new PathSearch.Rules(Config.MAX_DROP.asInt(), Config.HAZARD.asInt(), canPlace, player.getEyeHeight(), this::leaveAlone);
-			search = move != null ? new PathSearch(selector, area, feet, rules, move.pos()) : new PathSearch(selector, scope.near(feet, searchRange), feet, rules);
+			// Otherwise the last blocks may be out of reach from a step the mod placed itself.
+			int drop = patching || patch != null || move != null && move.kind() == LaneRoute.Kind.DROP ? LaneRoute.TOOL : 0;
+			PathSearch.Rules rules = new PathSearch.Rules(Math.max(drop, Config.MAX_DROP.asInt()), Config.HAZARD.asInt(), canPlace, player.getEyeHeight(Pose.STANDING), this::leaveAlone);
+			search = move != null ? new PathSearch(selector, area, feet, rules, move.pos(), false)
+					: new PathSearch(selector, within.near(feet, searchRange), feet, rules, null, patching);
 		}
 		PathSearch.State state = search.advance(SEARCH_NANOS);
 		int remaining = search.remaining();
@@ -470,7 +535,10 @@ public final class Automation {
 			case RUNNING -> {
 			}
 			case FOUND -> {
-				if (search.path().isEmpty() && search.target() != null) {
+				if (patching && move == null) {
+					patching = false;
+					patch = new Patch(search.path().isEmpty() ? feet : search.path().getLast().pos(), search.target());
+				} else if (search.path().isEmpty() && search.target() != null) {
 					// The search says it is visible from here but aiming disagrees, so leave it for now.
 					skipped.put(search.target().pos(), ticks + SKIP_TICKS);
 				} else {
@@ -481,11 +549,14 @@ public final class Automation {
 				searchRange = SEARCH_RANGE;
 			}
 			case NONE -> {
-				boolean everywhere = search.within().equals(scope);
+				boolean everywhere = search.within().equals(within);
 				search = null;
+				if (!pending.isEmpty()) {
+					return; // some of it may come back
+				}
 				if (move != null) {
 					AutoAreaMiner.debug("No way to {}", move.pos());
-					lanes.failed(feet);
+					failed(lanes, feet);
 					return;
 				}
 				if (!everywhere) {
@@ -497,6 +568,11 @@ public final class Automation {
 					retries++;
 					return;
 				}
+				if (!patching && remaining > 0 && Config.TOOL_MODE.get() == Config.ToolMode.AREA_3X3 && Placer.hasSupport(player.getInventory())) {
+					forgetPlan();
+					patching = true;
+					return;
+				}
 				if (lanes != null) {
 					AutoAreaMiner.debug("Layer {} done", scope);
 					if (!lanes.nextLayer()) {
@@ -506,11 +582,22 @@ public final class Automation {
 					forgetPlan();
 					return;
 				}
-				int left = remaining + (int) skipped.values().stream().filter(until -> until > ticks).count();
+				int left = remaining + (int) skipped.entrySet().stream()
+						.filter(e -> e.getValue() > ticks && area.contains(e.getKey()) && !placer.isOwn(e.getKey()) && !level.isEmptyBlock(e.getKey())).count();
 				boolean loaded = ChunkPos.rangeClosed(new ChunkPos(area.min()), new ChunkPos(area.max()))
 						.allMatch(chunk -> level.getChunkSource().hasChunk(chunk.x, chunk.z));
-				stop(mc, !loaded ? "The rest of the selection is too far away to load" : left == 0 ? "Area finished" : "Finished, " + left + " blocks not safely reachable", true);
+				stop(mc, !loaded ? "The rest of the selection is too far away to load" : left == 0 ? "Area finished"
+						: "Finished, " + left + (left == 1 ? " block" : " blocks") + " left that cannot be mined safely or without breaking blocks outside the area", true);
 			}
+		}
+	}
+
+	private void failed(LaneRoute lanes, BlockPos feet) {
+		if (patch != null) {
+			skipped.put(patch.block().pos(), Integer.MAX_VALUE);
+			patch = null;
+		} else {
+			lanes.failed(feet);
 		}
 	}
 
@@ -538,6 +625,10 @@ public final class Automation {
 		search = null;
 		searchRange = SEARCH_RANGE;
 		settle = 0;
+		hit = null;
+		pending.clear();
+		patching = false;
+		patch = null;
 		walker.cancel();
 	}
 

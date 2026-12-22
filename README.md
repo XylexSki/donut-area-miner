@@ -6,7 +6,7 @@ A client-side Fabric mod for Minecraft 1.21.11. It mines the area you select wit
 
 ## Download
 
-[Download auto-area-miner-1.3.0.zip](https://github.com/XylexSki/donut-area-miner/raw/main/download/auto-area-miner-1.3.0.zip). Unzip it and put the `.jar` in your `mods` folder together with [Fabric API](https://modrinth.com/mod/fabric-api) for 1.21.11, on Fabric Loader 0.19.0 or newer.
+[Download auto-area-miner-1.4.0.zip](https://github.com/XylexSki/donut-area-miner/raw/main/download/auto-area-miner-1.4.0.zip). Unzip it and put the `.jar` in your `mods` folder together with [Fabric API](https://modrinth.com/mod/fabric-api) for 1.21.11, on Fabric Loader 0.19.0 or newer.
 
 ## Build and run
 
@@ -16,7 +16,7 @@ You need JDK 21. Nothing else has to be installed.
 ./gradlew build
 ```
 
-The mod is `build/libs/auto-area-miner-1.3.0.jar`.
+The mod is `build/libs/auto-area-miner-1.4.0.jar`.
 
 To try it in a development client:
 
@@ -55,15 +55,17 @@ The two blocks are opposite corners of the box, and both are part of it. If you 
 With `Mining pattern` on **Lanes** (default) the mod mines like this, from the top layer down:
 
 1. It starts at the corner nearest to you and goes up the first lane, in the direction you look.
-2. It turns one block before the edge, crosses to the next lane and comes back down. Lanes are two blocks apart, so a 3x3 tool clears the full width.
-3. At the end of a layer it opens the next one: place a block at the edge, break that same block, walk down, break another block.
+2. It turns one block before the edge, crosses to the next lane and comes back down. Every lane is the middle of the 3 blocks it clears, so lanes are up to three blocks apart and nothing next to the area breaks. An area 8 wide has lanes 2, 4 and 7.
+3. At the end of a layer it opens the next one: place a block at the edge, break that same block, walk there, break another block. Those two hits open one row, 3 deep, and nothing else.
 4. The next layer runs the same way, starting where the last one ended.
 
 - A layer is up to 3 blocks high, the height of the 3x3.
-- Step 3 needs a `Support` block in your inventory and a 3x3 tool. Without them the mod digs straight down at the edge.
+- **Nothing outside the selection is broken.** A hit is only made if the whole 3x3 fits inside. The one exception is a selection 1 block high, see below.
+- Blocks no such hit can reach get a helper: the mod places a block in the right spot and breaks it. What still cannot be done stays, and the mod says how many blocks are left. Areas less than 3 wide or high inside solid rock are the usual case.
+- Step 3 and the helper need a `Support` block in your inventory (Deepslate unless you change it) and a 3x3 tool. Without them the mod digs down at the edge and may leave a few blocks.
 - To enter the first layer from above, stand on top of the area. If its side is open, the mod walks in from there.
 - If a lane is blocked or runs into a part of the world that is not loaded yet, the mod walks around or skips that part. What the lanes leave behind is mined nearest first before the next layer.
-- **Selected only the top blocks?** Stand on them and start. The mod goes down and mines a full layer, 3 blocks deep. `Flat area depth` changes how deep. Seen from the side, a selection 1 block high uses the nearest block.
+- **Selected only the top blocks?** Stand on them and start. The mod goes down and mines a full layer, 3 blocks deep, so 2 blocks below your selection. Set `Flat area depth` to 1 to mine only what you selected. Seen from the side, a selection 1 block high uses the nearest block.
 - `Auto move` off always uses the nearest block.
 - If there is a cave or a pit where a layer should be opened, the mod opens it further along.
 - The rest of the lane is drawn in red while mining.
@@ -72,7 +74,7 @@ Choose **Nearest** for the old behaviour: always the closest block.
 
 ## How it works
 
-Every tick does one thing, in this order: safety checks, item moves, shop, home, mining, sealing fluids, walking. Mining, walking and placing press your normal controls, so vanilla code sends every action. On open ground the mod cuts corners, weaves a little and looks ahead instead of at the next block; the view stays level between two blocks. That is only for looks, it does not hide the mod from a server. The mod never edits the world or builds block packets itself.
+Every tick does one thing, in this order: safety checks, item moves, shop, home, mining, sealing fluids, walking. In a lane it walks while it mines, and left click stays held from block to block. Minecraft itself waits 5 ticks (a quarter of a second) between two blocks unless the tool breaks them instantly; the mod keeps that pause. Mining, walking and placing press your normal controls, so vanilla code sends every action. On open ground the mod cuts corners, weaves a little and looks ahead instead of at the next block; the view stays level between two blocks. That is only for looks, it does not hide the mod from a server. The mod never edits the world or builds block packets itself.
 
 | Package | Job |
 |---|---|
@@ -80,7 +82,7 @@ Every tick does one thing, in this order: safety checks, item moves, shop, home,
 | `Automation`, `Safety` | Main loop, pause and stop rules |
 | `config` | All settings, validation, saving |
 | `world` | Selection, simplified view of nearby blocks |
-| `mining` | 3x3 shape and target choice |
+| `mining` | 3x3 shape and target choice, never outside the area |
 | `nav` | Lanes, path search and walking |
 | `camera` | Turning |
 | `action` | Wooden hoe clicks, keys, block placing, item moves |
@@ -92,7 +94,7 @@ Every tick does one thing, in this order: safety checks, item moves, shop, home,
 LICENSE
 README.md
 build.gradle
-download/auto-area-miner-1.3.0.zip
+download/auto-area-miner-1.4.0.zip
 gradle.properties
 gradle/wrapper/gradle-wrapper.jar
 gradle/wrapper/gradle-wrapper.properties
@@ -125,6 +127,7 @@ src/main/java/dev/areaminer/mining/MiningPattern.java
 src/main/java/dev/areaminer/mining/Target.java
 src/main/java/dev/areaminer/mining/TargetSelector.java
 src/main/java/dev/areaminer/nav/LaneRoute.java
+src/main/java/dev/areaminer/nav/Patch.java
 src/main/java/dev/areaminer/nav/PathSearch.java
 src/main/java/dev/areaminer/nav/Walker.java
 src/main/java/dev/areaminer/world/Area.java
@@ -147,7 +150,7 @@ src/test/java/dev/areaminer/TestGrid.java
 ## Assumptions
 
 - **3x3 tool.** Vanilla has no such tool. The mod breaks one block the normal way and expects the server or item to clear the other eight. If nothing else breaks, it carries on with the blocks that are left, or you can choose Single block.
-- **3x3 edges.** The server decides what breaks, so up to one extra block past the edge of the area can go.
+- **3x3 direction.** Tools line up their 3x3 in different ways. With `3x3 plane` on Auto the mod only makes hits that stay inside the area for every way it knows, and works out yours from what breaks. If your tool does something else, for example 5x5, blocks outside can still go.
 - **Screenshots.** All options in the 12 screenshots are included. `Webhook`, `Buy limit`, `Home slot` and `Debug` had no description there, so their behaviour is a best guess. Slider limits that were not written down are estimates. Options from other modules (Freelook, Freecam, Break Reset) are left out.
 - **DonutSMP commands.** Defaults follow a community wiki summary, not official documentation, and were not tried on the live server: `/ah name`, `/orders name`, `/sethome` without a slot. `/shop` is a guess. Every command can be changed.
 - **Server menus.** Their layout is unknown. The mod looks only for the wanted item with a readable price in its description, and a button whose name matches the confirm pattern.
@@ -182,8 +185,8 @@ An offer is matched by item type only, so read the enchantments yourself before 
 | Setting | Default | Allowed | What it does |
 |---|---|---|---|
 | Tool mode | 3x3 tool | 3x3 tool, Single block | 3x3 tool: break one block and let the server or item clear the other eight. Single block: break every block one by one. |
-| 3x3 plane | Block face | Block face, Look direction | What the 3x3 lines up with: the block face you hit, or the direction you look. Change it if the wrong layer breaks. |
-| 3x3 update wait | 4 | 0 to 20 | Ticks to wait after a break so the server can remove the other blocks before the next target is picked. Your ping is added to it. Raise it if single blocks are hit that were about to go. |
+| 3x3 plane | Auto | Auto, Always upright, Block face, Look direction | How your tool lines up its 3x3. Auto: only make hits that stay inside the area for every kind of tool, and find out which one you have. Always upright: a wall across the way you face, even when you hit the floor. Block face: flat on the face you hit. Look direction: across your view, flat when you look down. |
+| 3x3 update wait | 4 | 0 to 20 | Extra ticks the server gets to remove the other blocks of a 3x3 before the mod hits them again. Your ping is added to it. Mining goes on meanwhile. |
 | Mining pattern | Lanes | Lanes, Nearest | Lanes: up one lane and down the next, layer by layer from the top. Nearest: always the closest block. Lanes needs Auto move. |
 | Flat area depth | 3 | 1 to 60 | How deep lanes go when the selection is 1 block high and you start on top of it. 3 is one full layer for a 3x3 tool. 1 mines only what you selected. |
 | Target priority | Nearest | Nearest, Top down, Least turning | Which block comes next once the 3x3 in front of you is clear. With lanes this only applies to blocks the lanes left behind. |
@@ -205,7 +208,7 @@ An offer is matched by item type only, so read the enchantments yourself before 
 |---|---|---|---|
 | Auto move | on | on, off | Walk to the next reachable block inside the area. When off, only blocks within reach are mined. |
 | Bridges and steps | on | on, off | Place support blocks to cross gaps or climb two-high ledges. |
-| Max drop | 1 | 0 to 3 | Highest ledge to walk down. A drop above 1 may leave no way back up. |
+| Max drop | 1 | 0 to 3 | Highest ledge to walk down. A drop above 1 may leave no way back up. Going down to the next layer or to the last blocks may take 3, which does not hurt. |
 | Hazard distance | 1 | 0 to 3 | Blocks to stay away from lava, fire, cactus and other harmful blocks while walking. |
 | Sneak at ledges | on | on, off | Sneak next to drops so you cannot slip off. |
 | Input wait | 2 | 0 to 2 | Seconds. Pause while any player input is held, then wait this long after release before resuming. Zero resumes right after release; menus opened by the mod recover on their own. Menus you open stay paused until closed. |
@@ -299,7 +302,7 @@ If it stops with `Network synchronizer in invalid state`, that is a timing bug i
 ### Check by hand on your server
 
 - [ ] A wooden hoe sets both corners, and the chat shows the size you expect.
-- [ ] One hit with your tool clears the 3x3 the mod expects. If the wrong layer breaks, change `3x3 plane`.
+- [ ] One hit with your tool clears the 3x3 the mod expects. If blocks outside the area break, stop and set `3x3 plane` by hand.
 - [ ] Blocks do not come back after mining. If they do, raise `3x3 update wait`.
 - [ ] Pressing any movement key pauses at once.
 - [ ] `/sethome` and `/home` use the slot you picked, before you turn on `Use home`.
