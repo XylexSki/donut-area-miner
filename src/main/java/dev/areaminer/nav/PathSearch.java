@@ -118,6 +118,11 @@ public final class PathSearch {
 		return out;
 	}
 
+	/** After NONE this knows every spot there is a way to. */
+	public boolean reached(BlockPos pos) {
+		return best.containsKey(pos);
+	}
+
 	public Area within() {
 		return within;
 	}

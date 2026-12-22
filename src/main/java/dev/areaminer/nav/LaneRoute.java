@@ -7,7 +7,11 @@ import dev.areaminer.world.Area;
 import dev.areaminer.world.Cell;
 import dev.areaminer.world.Grid;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.Direction.Axis;
@@ -37,7 +41,6 @@ public final class LaneRoute {
 
 	/** Side of the block pattern that one hit clears. */
 	public static final int TOOL = 3;
-	private static final int MAX_MISSES = 8;
 	private static final int MAX_TRIES = 30;
 	private static final int MAX_PLACES = 2;
 	private static final int STOPS_PER_TICK = 2000;
@@ -53,8 +56,20 @@ public final class LaneRoute {
 	private int layer;
 	private int lane;
 	private int step;
-	/** True once the lanes of this layer are finished or given up. */
+	/** True past the last stop of this layer. */
 	private boolean over;
+	/** The stop the last move was for. */
+	private Stop aim;
+	/** Stops where nothing could be hit. */
+	private final Set<Stop> dead = new HashSet<>();
+	/** Stops there was no way to. */
+	private final Set<Stop> blocked = new HashSet<>();
+	/** True when stops were passed over that may be in reach later. */
+	private boolean skipped;
+	/** True when something was hit since the route last started over. */
+	private boolean changed;
+	/** True when no lane can be entered from above. */
+	private boolean closed;
 	/** True while the player still has to get down to the floor of this layer. */
 	private boolean descending;
 	/** True when this layer is entered from above, so that its lanes start inside. */
@@ -62,7 +77,6 @@ public final class LaneRoute {
 	private boolean broken;
 	/** Rows between the edge and the row where this layer is opened. */
 	private int entry;
-	private int misses;
 	private int tries;
 	private int places;
 	/** True once {@link #entry} has been checked for this layer. */
@@ -104,21 +118,35 @@ public final class LaneRoute {
 	/**
 	 * @param selector set to {@link #rest}. Its grid may already leave out blocks that are about to go
 	 * @param world the blocks that are really there. Only this decides that a part is done
-	 * @return the next thing to do, or null when the lanes of this layer are done and leftovers can be taken in any order
+	 * @return the next thing to do, or null when no lane can go on. Then hit any block and ask again. When there is none, the layer is done
 	 */
 	public Move next(TargetSelector selector, Grid world, Vec3 eye, BlockPos feet, boolean canPlace) {
-		if (seek(world, feet) == null) {
-			return null;
+		descending &= feet.getY() > (closed ? top() : floor(layer));
+		if (!descending) {
+			Stop stop = seek(world, selector.grid(), feet);
+			if (stop == null && skipped && changed) {
+				rewind();
+				stop = seek(world, selector.grid(), feet);
+			}
+			if (stop != null) {
+				return ahead(() -> mine(selector, eye, feet));
+			}
+			if (!skipped || feet.getY() <= top()) {
+				return null;
+			}
+			rewind();
+			descending = above = true;
 		}
-		descending &= feet.getY() > floor(layer);
-		if (descending) {
-			return descend(selector, eye, feet, canPlace);
-		}
+		return closed || seek(world, null, feet) == null ? null : descend(selector, eye, feet, canPlace);
+	}
+
+	/** Runs something that moves along the route, then goes back to where it was. */
+	private <T> T ahead(Supplier<T> look) {
 		int oldLane = lane;
 		int oldStep = step;
 		int oldBack = back;
 		try {
-			return mine(selector, eye, feet);
+			return look.get();
 		} finally {
 			lane = oldLane;
 			step = oldStep;
@@ -127,17 +155,35 @@ public final class LaneRoute {
 		}
 	}
 
+	/** Call after every hit. What was in the way of a lane may be gone now. */
+	public void changed() {
+		changed = true;
+	}
+
+	/** Back to the first lane, for the stops that were passed over. */
+	private void rewind() {
+		lane = 0;
+		step = 0;
+		back = 0;
+		over = false;
+		skipped = false;
+		changed = false;
+		blocked.clear();
+	}
+
 	private Move mine(TargetSelector selector, Vec3 eye, BlockPos feet) {
-		Stop stop = seek(selector.grid(), feet);
+		Stop stop = seek(selector.grid(), selector.grid(), feet);
 		if (stop == null) {
 			return waiting(feet, "Mining");
 		}
-		if (cleared(selector.grid(), stop.slice)) {
-			return corner(stop, feet) ? walk(stop.feet, "Walking the lane") : waiting(feet, "Looking for blocks");
+		if (done(selector.grid(), stop, feet) || !open(selector.grid(), stop, feet)) {
+			return waiting(feet, "Looking for blocks"); // goes on next tick
 		}
-		// On the lane, up to two blocks early. One past the stop happens when a layer is entered from above.
-		int distance = distance(stop, feet);
-		if (distance >= -1 && distance < TOOL) {
+		aim = stop;
+		if (cleared(selector.grid(), stop.slice)) {
+			return walk(stop.feet, "Walking the lane");
+		}
+		if (near(stop, feet)) {
 			Target target = null;
 			if (selector.mode() == ToolMode.AREA_3X3) {
 				// Straight ahead clears the whole slice in one hit. Anything else would spoil the next lane.
@@ -148,21 +194,47 @@ public final class LaneRoute {
 				target = selector.select(eye, feet, stop.facing, stop.slice);
 			}
 			if (target != null) {
-				misses = 0;
 				return new Move(Kind.MINE, stop.feet, target, null, "Mining");
 			}
 		}
 		return new Move(Kind.WALK, stop.feet, null, Vec3.atCenterOf(stop.feet.relative(stop.facing).above()), "Walking the lane");
 	}
 
-	/** Goes on to the next stop with something to mine, or to a corner that has not been reached yet. */
-	private Stop seek(Grid grid, BlockPos feet) {
+	/**
+	 * Goes on to the next stop with something to mine, or to a corner that has not been reached yet.
+	 * @param walkable where the player can go, to pass over stops that are still inside the rock. Null to keep those
+	 */
+	private Stop seek(Grid grid, Grid walkable, BlockPos feet) {
 		Stop stop = stop();
-		for (int i = 0; i < STOPS_PER_TICK && stop != null && cleared(grid, stop.slice) && !corner(stop, feet); i++) {
+		for (int i = 0; i < STOPS_PER_TICK && stop != null; i++) {
+			if (!done(grid, stop, feet)) {
+				if (walkable == null || open(walkable, stop, feet)) {
+					break;
+				}
+				skipped = true;
+			}
 			advance();
 			stop = stop();
 		}
 		return stop;
+	}
+
+	private boolean done(Grid grid, Stop stop, BlockPos feet) {
+		return dead.contains(stop) || cleared(grid, stop.slice) && !corner(stop, feet);
+	}
+
+	private boolean open(Grid grid, Stop stop, BlockPos feet) {
+		return !blocked.contains(stop) && (near(stop, feet) || roomy(grid, stop.feet));
+	}
+
+	/** On the lane, up to two blocks early. One past the stop happens when a layer is entered from above. */
+	private static boolean near(Stop stop, BlockPos feet) {
+		int distance = distance(stop, feet);
+		return distance >= -1 && distance < TOOL;
+	}
+
+	private static boolean roomy(Grid grid, BlockPos feet) {
+		return grid.at(feet).passable() && grid.at(feet.above()).passable();
 	}
 
 	/** Hits reach ahead, so walk up to a turn that is already clear instead of cutting the corner. */
@@ -171,34 +243,46 @@ public final class LaneRoute {
 		return turning() && left > 0 && left <= TOOL;
 	}
 
-	/** Call when the last move cannot be done, or when it leads to where the player already stands. */
-	public void failed(BlockPos feet) {
-		if (feet.getY() > floor(layer)) {
-			if (descending) {
-				// A cave below or a deep pit. Dig in further along the lane, then at the next lanes.
-				openAt(entry + TOOL);
-				if (entry >= length) {
-					openAt(0);
-					over = ++lane == lanes;
-				}
-				step = 0;
+	/**
+	 * Call when the last move cannot be done, or when it leads to where the player already stands.
+	 * @param reachable the spots there is a way to
+	 */
+	public void failed(BlockPos feet, Grid grid, Predicate<BlockPos> reachable) {
+		if (descending) {
+			// A cave below or a deep pit. Dig in further along the lane, then at the next lanes.
+			openAt(entry + TOOL);
+			if (entry >= length) {
+				openAt(0);
+				closed = lane + 1 == lanes;
+				lane = closed ? 0 : lane + 1;
+				skipped = true;
 			}
+			step = 0;
+		} else if (feet.getY() > top()) {
 			// The first layer may be open from the side, so entering from above is the second choice there.
+			rewind();
 			descending = above = true;
-		} else if (++misses > MAX_MISSES) {
-			over = true;
+		} else if (feet.equals(aim.feet)) {
+			dead.add(aim);
 		} else {
-			advance();
+			blocked.add(aim);
+			ahead(() -> {
+				for (Stop stop = stop(); stop != null; advance(), stop = stop()) {
+					if (roomy(grid, stop.feet) && !reachable.test(stop.feet)) {
+						blocked.add(stop);
+					}
+				}
+				return null;
+			});
 		}
 	}
 
 	/** @return false when this was the last layer */
 	public boolean nextLayer() {
 		layer++;
-		lane = 0;
-		step = 0;
-		misses = 0;
-		over = false;
+		rewind();
+		dead.clear();
+		closed = false;
 		descending = above = true;
 		openAt(0);
 		return layer < layers;
@@ -342,7 +426,7 @@ public final class LaneRoute {
 	}
 
 	private static boolean standable(Grid grid, BlockPos feet) {
-		return grid.at(feet).passable() && grid.at(feet.above()).passable() && grid.at(feet.below()).floor();
+		return roomy(grid, feet) && grid.at(feet.below()).floor();
 	}
 
 	/** The first block below {@code pos} that is in the way, or the one under this layer. */

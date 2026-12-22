@@ -6,7 +6,7 @@ A client-side Fabric mod for Minecraft 1.21.11. It mines the area you select wit
 
 ## Download
 
-[Download auto-area-miner-1.4.0.zip](https://github.com/XylexSki/donut-area-miner/raw/main/download/auto-area-miner-1.4.0.zip). Unzip it and put the `.jar` in your `mods` folder together with [Fabric API](https://modrinth.com/mod/fabric-api) for 1.21.11, on Fabric Loader 0.19.0 or newer.
+[Download auto-area-miner-1.5.0.zip](https://github.com/XylexSki/donut-area-miner/raw/main/download/auto-area-miner-1.5.0.zip). Unzip it and put the `.jar` in your `mods` folder together with [Fabric API](https://modrinth.com/mod/fabric-api) for 1.21.11, on Fabric Loader 0.19.0 or newer.
 
 ## Build and run
 
@@ -16,7 +16,7 @@ You need JDK 21. Nothing else has to be installed.
 ./gradlew build
 ```
 
-The mod is `build/libs/auto-area-miner-1.4.0.jar`.
+The mod is `build/libs/auto-area-miner-1.5.0.jar`.
 
 To try it in a development client:
 
@@ -64,7 +64,7 @@ With `Mining pattern` on **Lanes** (default) the mod mines like this, from the t
 - Blocks no such hit can reach get a helper: the mod places a block in the right spot and breaks it. What still cannot be done stays, and the mod says how many blocks are left. Areas less than 3 wide or high inside solid rock are the usual case.
 - Step 3 and the helper need a `Support` block in your inventory (Deepslate unless you change it) and a 3x3 tool. Without them the mod digs down at the edge and may leave a few blocks.
 - To enter the first layer from above, stand on top of the area. If its side is open, the mod walks in from there.
-- If a lane is blocked or runs into a part of the world that is not loaded yet, the mod walks around or skips that part. What the lanes leave behind is mined nearest first before the next layer.
+- If something that is not mined, like an ore or bedrock, blocks a lane, the mod goes around it, and comes back to the parts it had to pass over as soon as there is a way. What no lane can reach, or what was not loaded yet, is mined nearest first before the next layer.
 - **Selected only the top blocks?** Stand on them and start. The mod goes down and mines a full layer, 3 blocks deep, so 2 blocks below your selection. Set `Flat area depth` to 1 to mine only what you selected. Seen from the side, a selection 1 block high uses the nearest block.
 - `Auto move` off always uses the nearest block.
 - If there is a cave or a pit where a layer should be opened, the mod opens it further along.
@@ -72,9 +72,18 @@ With `Mining pattern` on **Lanes** (default) the mod mines like this, from the t
 
 Choose **Nearest** for the old behaviour: always the closest block.
 
+### Auto-eat
+
+When hunger is at or below `Eat at hunger` (12 of 20 by default) the mod stops mining, takes the chosen `Food` (Steak or Golden Carrots) from the hotbar, eats until hunger is above that number and goes on mining with the tool.
+
+- Only the hotbar counts, not the backpack or the other hand.
+- Without the chosen food in the hotbar mining pauses and the status line says so. It goes on by itself once you add some. Turn on `Debug` to also see your hunger and whether the food was found, and to write it to the game log.
+- It sneaks while eating, so it cannot slip off an edge or open a chest in front of it.
+- Set `Eat at hunger` to 0 to turn it off.
+
 ## How it works
 
-Every tick does one thing, in this order: safety checks, item moves, shop, home, mining, sealing fluids, walking. In a lane it walks while it mines, and left click stays held from block to block. Minecraft itself waits 5 ticks (a quarter of a second) between two blocks unless the tool breaks them instantly; the mod keeps that pause. Mining, walking and placing press your normal controls, so vanilla code sends every action. On open ground the mod cuts corners, weaves a little and looks ahead instead of at the next block; the view stays level between two blocks. That is only for looks, it does not hide the mod from a server. The mod never edits the world or builds block packets itself.
+Every tick does one thing, in this order: safety checks, item moves, shop, home, eating, mining, sealing fluids, walking. In a lane it walks while it mines, and left click stays held from block to block. Minecraft itself waits 5 ticks (a quarter of a second) between two blocks unless the tool breaks them instantly; the mod keeps that pause. Mining, walking and placing press your normal controls, so vanilla code sends every action. On open ground the mod cuts corners, weaves a little and looks ahead instead of at the next block; the view stays level between two blocks. That is only for looks, it does not hide the mod from a server. The mod never edits the world or builds block packets itself.
 
 | Package | Job |
 |---|---|
@@ -85,7 +94,7 @@ Every tick does one thing, in this order: safety checks, item moves, shop, home,
 | `mining` | 3x3 shape and target choice, never outside the area |
 | `nav` | Lanes, path search and walking |
 | `camera` | Turning |
-| `action` | Wooden hoe clicks, keys, block placing, item moves |
+| `action` | Wooden hoe clicks, keys, block placing, item moves, eating |
 | `command` | Shop, home, prices, webhook |
 | `gui` | Menu, status text, outlines |
 
@@ -94,7 +103,7 @@ Every tick does one thing, in this order: safety checks, item moves, shop, home,
 LICENSE
 README.md
 build.gradle
-download/auto-area-miner-1.4.0.zip
+download/auto-area-miner-1.5.0.zip
 gradle.properties
 gradle/wrapper/gradle-wrapper.jar
 gradle/wrapper/gradle-wrapper.properties
@@ -107,6 +116,7 @@ src/gametest/resources/fabric.mod.json
 src/main/java/dev/areaminer/AutoAreaMiner.java
 src/main/java/dev/areaminer/Automation.java
 src/main/java/dev/areaminer/Safety.java
+src/main/java/dev/areaminer/action/Eater.java
 src/main/java/dev/areaminer/action/InventoryMover.java
 src/main/java/dev/areaminer/action/Keys.java
 src/main/java/dev/areaminer/action/Placer.java
@@ -235,6 +245,13 @@ An offer is matched by item type only, so read the enchantments yourself before 
 | Tool durability | 10 | 1 to 500 | Treat the tool as used up at or below this many uses left, so it never breaks. |
 | Free slots | 1 | 0 to 9 | Needs at least this many empty slots to keep mining. 0 ignores a full inventory. |
 | On problem | Pause | Pause, Stop | What to do when the tool is gone or the inventory is full. Pause carries on by itself once you fix it. |
+
+### Food
+
+| Setting | Default | Allowed | What it does |
+|---|---|---|---|
+| Eat at hunger | 12 | 0 to 19 | Pause mining and eat when hunger is at or below this. 20 is a full bar, 2 is one drumstick. 0 turns it off. |
+| Food | Steak | Steak, Golden Carrots | What to eat, always from the hotbar. When it runs out mining pauses, and goes on by itself once you add more. |
 
 ### Home
 

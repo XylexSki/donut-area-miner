@@ -2,6 +2,7 @@ package dev.areaminer.gui;
 
 import dev.areaminer.AutoAreaMiner;
 import dev.areaminer.Automation;
+import dev.areaminer.action.Eater;
 import dev.areaminer.action.SelectionWand;
 import dev.areaminer.config.Config;
 import dev.areaminer.nav.PathSearch.Step;
@@ -38,6 +39,8 @@ public final class Overlay {
 		if (Config.DEBUG.get()) {
 			lines.add("Hits " + miner.mined() + ", path " + miner.walker().remaining().size()
 					+ ", target " + (miner.target() == null ? "none" : miner.target().pos().toShortString()));
+			lines.add("Hunger " + mc.player.getFoodData().getFoodLevel() + " of 20, " + (Config.EAT_AT.asInt() == 0 ? "auto-eat is off" : "eats at " + Config.EAT_AT.asInt()
+					+ ", " + Config.FOOD.get() + (Eater.slot(mc.player.getInventory()) < 0 ? " not" : "") + " in the hotbar"));
 		}
 		int width = lines.stream().mapToInt(mc.font::width).max().orElse(0);
 		graphics.fill(4, 4, 20 + width, 8 + lines.size() * 11, 0xB0101211);

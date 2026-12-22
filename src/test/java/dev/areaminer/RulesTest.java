@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import dev.areaminer.Safety.Action;
 import dev.areaminer.Safety.Limits;
 import dev.areaminer.Safety.Snapshot;
+import dev.areaminer.action.Eater;
 import dev.areaminer.command.Prices;
 import dev.areaminer.command.PurchaseGuard;
 import dev.areaminer.config.Config.OnProblem;
@@ -42,6 +43,13 @@ class RulesTest {
 		assertEquals(Action.PAUSE, Safety.check(new Snapshot(true, 20, false, false, true, 0, true, 0), none).action());
 		assertEquals(Action.RUN, Safety.check(new Snapshot(true, 1, false, false, true, 50, true, 0), none).action());
 		assertEquals(Action.STOP, Safety.check(new Snapshot(true, 20, false, false, true, 50, false, 0), none).action());
+	}
+
+	@Test
+	void eatsAtOrBelowTheLimit() {
+		assertTrue(Eater.hungry(12, 12));
+		assertFalse(Eater.hungry(13, 12));
+		assertFalse(Eater.hungry(0, 0), "0 turns it off");
 	}
 
 	private static OptionalDouble price(int count, String... lines) {

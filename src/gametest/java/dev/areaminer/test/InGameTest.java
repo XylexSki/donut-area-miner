@@ -20,6 +20,7 @@ import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.screens.inventory.ContainerScreen;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -62,6 +63,7 @@ public final class InGameTest implements FabricClientGameTest {
 					minesInLanes(true, false);
 				});
 			}
+			scenario("minesInLanesPastBedrock", this::minesInLanesPastBedrock);
 			scenario("pit", () -> pit(0, -4, 3, -3, 3));
 			scenario("pitWithLag", () -> pit(4, -5, 4, -4, 4));
 			scenario("smallPit", () -> pit(0, -2, 1, -2, 1));
@@ -82,6 +84,8 @@ public final class InGameTest implements FabricClientGameTest {
 			scenario("swapsWornTool", () -> swapsWornTool(false));
 			scenario("swapsWornToolWithClicks", () -> swapsWornTool(true));
 			scenario("fullInventoryPauses", this::fullInventoryPauses);
+			scenario("eatsAndGoesOn", this::eatsAndGoesOn);
+			scenario("pausesWithoutTheChosenFood", this::pausesWithoutTheChosenFood);
 			scenario("shopAsksFirst", this::shopAsksFirst);
 			scenario("shopBuysCheapestOffer", this::shopBuysCheapestOffer);
 			scenario("homeCheckpointAndReturn", this::homeCheckpointAndReturn);
@@ -111,6 +115,7 @@ public final class InGameTest implements FabricClientGameTest {
 		FakeServer.COMMANDS.clear();
 		command("clear @a");
 		command("effect give @a minecraft:instant_health 1 10 true");
+		hunger(20);
 		command("kill @e[type=item]");
 		// A floating stone-floored box in clean air
 		command("fill -14 " + (Y - 6) + " -14 14 " + (Y + 6) + " 14 air");
@@ -144,6 +149,13 @@ public final class InGameTest implements FabricClientGameTest {
 		}
 		context.runOnClient(mc -> mc.player.getInventory().setSelectedSlot(0));
 		context.waitTicks(5);
+	}
+
+	private void hunger(int food) {
+		world.getServer().runOnServer(server -> server.getPlayerList().getPlayers().forEach(p -> {
+			p.getFoodData().setFoodLevel(food);
+			p.getFoodData().setSaturation(food == 20 ? 20 : 0);
+		}));
 	}
 
 	private void start() {
@@ -414,6 +426,33 @@ public final class InGameTest implements FabricClientGameTest {
 		check(outside.isEmpty(), "broke blocks outside the area: " + outside);
 	}
 
+	/** Blocks that cannot be mined stand in the last layer, two of them right where it is entered. The rest is still done lane by lane. */
+	private void minesInLanesPastBedrock() {
+		command("fill -8 " + (Y - 1) + " -8 8 " + (Y + 5) + " 8 deepslate");
+		command("fill 3 " + Y + " 4 3 " + (Y + 1) + " 4 bedrock");
+		command("setblock -3 " + Y + " 0 bedrock");
+		command("setblock 3 " + Y + " -1 bedrock");
+		command("tp @a -3.5 " + (Y + 6) + " -4.5 0 0");
+		give("netherite_pickaxe[enchantments={efficiency:5}]", "deepslate 32");
+		select(-4, Y, -5, 4, Y + 5, 5);
+		context.waitTicks(10);
+		int[] last = new int[2];
+		start();
+		context.waitFor(mc -> {
+			if (mc.player.getY() < Y + 1) {
+				last[0]++;
+				last[1] += miner.status().equals("Mining") || miner.status().equals("Walking the lane") ? 1 : 0;
+			}
+			return !miner.running();
+		}, 90 * 20);
+		System.out.println(hits() + ", last layer " + last[0] + " ticks, " + last[1] + " in lanes");
+		stayedInside();
+		unhurt();
+		check(count(Blocks.BEDROCK, 5, Y, Y + 1) == 4, "bedrock stays");
+		reported(count(Blocks.DEEPSLATE, 8, Y - 1, Y + 5) - 17 * 17 * 7 + 9 * 11 * 6);
+		check(last[1] > 0.8 * last[0], "only " + last[1] + " of " + last[0] + " ticks in the lanes");
+	}
+
 	/**
 	 * An 8 x 7 platform, two layers high, started on top of its first corner.
 	 * @param flat select only the blocks the player stands on
@@ -649,6 +688,61 @@ public final class InGameTest implements FabricClientGameTest {
 		check(miner.status().equals("Paused: Inventory full"), miner.status());
 		command("item replace entity @a inventory.0 with air");
 		context.waitFor(mc -> miner.status().equals("Mining"));
+	}
+
+	/** The hotbar is full, so fetching blocks from the backpack has to leave the food where it is. */
+	private void eatsAndGoesOn() {
+		command("fill -4 " + Y + " -3 3 " + (Y + 5) + " 3 deepslate");
+		command("tp @a -3.5 " + (Y + 6) + " -2.5 0 0");
+		give("netherite_pickaxe[enchantments={efficiency:5}]", "golden_carrot 5", "dirt", "dirt", "dirt", "dirt", "dirt", "dirt", "cooked_beef 3");
+		command("item replace entity @a inventory.5 with deepslate 32");
+		select(-4, Y, -3, 3, Y + 5, 3);
+		context.waitTicks(10);
+		hunger(13);
+		start();
+		context.waitFor(mc -> miner.mined() > 4, 30 * 20);
+		check(carried(Items.COOKED_BEEF) == 3, "not hungry enough yet");
+		int hunger = context.computeOnClient(mc -> mc.player.getFoodData().getFoodLevel());
+		check(hunger == 13, "hunger is " + hunger);
+		hunger(4);
+		context.waitFor(mc -> miner.status().equals("Eating"), 100);
+		context.waitTicks(15);
+		check(context.computeOnClient(mc -> mc.player.isUsingItem() && mc.player.getMainHandItem().is(Items.COOKED_BEEF) && !mc.options.keyAttack.isDown()), "must be eating, " + miner.status());
+		context.takeScreenshot("eating");
+		context.waitFor(mc -> miner.status().equals("Mining"), 200);
+		context.waitTicks(2);
+		check(carried(Items.COOKED_BEEF) == 1 && carried(Items.GOLDEN_CARROT) == 5, "4 needs two steaks to get above 12, left " + carried(Items.COOKED_BEEF));
+		check(context.computeOnClient(mc -> mc.player.getInventory().getSelectedSlot()) == 0, "tool back in hand");
+		waitForStop(60);
+		reported(0);
+		stayedInside();
+		unhurt();
+		check(context.computeOnClient(mc -> mc.player.getInventory().getItem(8).is(Items.COOKED_BEEF)), "food stays in the hotbar");
+	}
+
+	private void pausesWithoutTheChosenFood() {
+		command("fill -3 " + Y + " 3 3 " + (Y + 2) + " 4 deepslate");
+		command("setblock 0 " + (Y + 1) + " 2 chest");
+		give("netherite_pickaxe[enchantments={efficiency:5}]", "cooked_beef 3");
+		command("item replace entity @a inventory.5 with golden_carrot 2");
+		Config.FOOD.set(Config.Food.GOLDEN_CARROT);
+		hunger(10);
+		context.waitTicks(5);
+		start();
+		context.waitTicks(60);
+		check(miner.status().equals("Paused: Hungry, no Golden Carrots in the hotbar"), miner.status());
+		context.takeScreenshot("no-food");
+		check(FakeServer.HITS.isEmpty() && carried(Items.COOKED_BEEF) == 3, "nothing happens meanwhile");
+		check(context.computeOnClient(mc -> !mc.options.keyAttack.isDown() && !mc.options.keyUse.isDown() && !mc.options.keyShift.isDown()), "keys released");
+		command("item replace entity @a hotbar.4 with golden_carrot 2");
+		// The crosshair is on the chest, which must stay closed.
+		context.waitFor(mc -> {
+			check(mc.screen == null, "opened " + mc.screen);
+			return miner.status().equals("Mining");
+		}, 200);
+		context.waitTicks(2);
+		check(carried(Items.GOLDEN_CARROT) == 3 && carried(Items.COOKED_BEEF) == 3, "one carrot of the hotbar");
+		waitForStop(60);
 	}
 
 	private void shopSetup(boolean confirm) {

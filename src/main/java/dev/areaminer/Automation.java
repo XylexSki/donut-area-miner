@@ -3,6 +3,7 @@ package dev.areaminer;
 import dev.areaminer.Safety.Action;
 import dev.areaminer.Safety.Snapshot;
 import dev.areaminer.Safety.Verdict;
+import dev.areaminer.action.Eater;
 import dev.areaminer.action.InventoryMover;
 import dev.areaminer.action.Keys;
 import dev.areaminer.action.Placer;
@@ -30,6 +31,7 @@ import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.PlayerInfo;
@@ -67,6 +69,7 @@ public final class Automation {
 	private final CameraController camera = new CameraController();
 	private final InventoryMover mover = new InventoryMover();
 	private final Placer placer = new Placer(camera, mover);
+	private final Eater eater = new Eater();
 	private final Walker walker = new Walker(camera, placer);
 	private final Home home = new Home();
 	private final Shop shop = new Shop();
@@ -312,6 +315,16 @@ public final class Automation {
 			return;
 		}
 		toolSlot = tool;
+		// Not halfway along a path or while using a placed block. That only takes a moment.
+		if (player.onGround() && !walker.active() && patch == null && seal == null) {
+			String meal = eater.tick(mc, toolSlot);
+			if (meal != null) {
+				setStatus(meal);
+				camera.release();
+				forgetPlan();
+				return;
+			}
+		}
 		work(mc, player, feet);
 	}
 
@@ -425,6 +438,9 @@ public final class Automation {
 		mined++;
 		blockedPaths = 0;
 		patch = null;
+		if (route != null) {
+			route.changed();
+		}
 		int delay = Config.SETTLE.asInt() + pingTicks(mc);
 		if (hit == null || !hit.target().pos().equals(pos)) {
 			hit = null;
@@ -516,7 +532,7 @@ public final class Automation {
 				return;
 			}
 			AutoAreaMiner.debug("Nothing to do at {} for: {}", feet, move.status());
-			failed(lanes, feet);
+			failed(lanes, feet, grid, null);
 			return;
 		}
 		setStatus(move != null ? move.status() : "Looking for blocks");
@@ -549,14 +565,15 @@ public final class Automation {
 				searchRange = SEARCH_RANGE;
 			}
 			case NONE -> {
-				boolean everywhere = search.within().equals(within);
+				PathSearch done = search;
+				boolean everywhere = done.within().equals(within);
 				search = null;
 				if (!pending.isEmpty()) {
 					return; // some of it may come back
 				}
 				if (move != null) {
 					AutoAreaMiner.debug("No way to {}", move.pos());
-					failed(lanes, feet);
+					failed(lanes, feet, grid, done::reached);
 					return;
 				}
 				if (!everywhere) {
@@ -592,12 +609,13 @@ public final class Automation {
 		}
 	}
 
-	private void failed(LaneRoute lanes, BlockPos feet) {
+	/** @param reachable the spots there is a way to, or null when the player already stands where the move leads */
+	private void failed(LaneRoute lanes, BlockPos feet, Grid grid, Predicate<BlockPos> reachable) {
 		if (patch != null) {
 			skipped.put(patch.block().pos(), Integer.MAX_VALUE);
 			patch = null;
 		} else {
-			lanes.failed(feet);
+			lanes.failed(feet, grid, reachable);
 		}
 	}
 

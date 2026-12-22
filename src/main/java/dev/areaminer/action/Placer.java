@@ -163,6 +163,11 @@ public final class Placer {
 		}
 		int spare = toolSlot == 8 ? 7 : 8;
 		for (int i = 0; i < 9; i++) {
+			if (i != toolSlot && !Eater.isFood(inventory.getItem(i))) {
+				spare = i;
+			}
+		}
+		for (int i = 0; i < 9; i++) {
 			if (inventory.getItem(i).isEmpty()) {
 				spare = i;
 			}

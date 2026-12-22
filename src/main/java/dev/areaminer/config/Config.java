@@ -113,6 +113,23 @@ public final class Config {
 		}
 	}
 
+	public enum Food {
+		STEAK("Steak", "cooked_beef"), GOLDEN_CARROT("Golden Carrots", "golden_carrot");
+
+		private final String label;
+		public final String id;
+
+		Food(String label, String id) {
+			this.label = label;
+			this.id = id;
+		}
+
+		@Override
+		public String toString() {
+			return label;
+		}
+	}
+
 	public enum OnProblem {
 		PAUSE("Pause"), STOP("Stop");
 
@@ -271,6 +288,12 @@ public final class Config {
 			"Needs at least this many empty slots to keep mining. 0 ignores a full inventory."));
 	public static final Choice<OnProblem> ON_PROBLEM = add("Inventory", new Choice<>("on_problem", "On problem", OnProblem.PAUSE,
 			"What to do when the tool is gone or the inventory is full. Pause carries on by itself once you fix it."));
+
+	// ---- Food ----
+	public static final Num EAT_AT = add("Food", new Num("eat_at", "Eat at hunger", 12, 0, 19, 1,
+			"Pause mining and eat when hunger is at or below this. 20 is a full bar, 2 is one drumstick. 0 turns it off."));
+	public static final Choice<Food> FOOD = add("Food", new Choice<>("food", "Food", Food.STEAK,
+			"What to eat, always from the hotbar. When it runs out mining pauses, and goes on by itself once you add more."));
 
 	// ---- Home ----
 	public static final Bool USE_HOME = add("Home", new Bool("use_home", "Use home", false,

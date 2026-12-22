@@ -68,18 +68,25 @@ class LaneRouteTest {
 		hits = outside = early = patches = leftovers = 0;
 		LaneRoute route = new LaneRoute(area, feet, facing);
 		int clean = 0;
+		boolean alone = true;
 		for (int i = 0; i < 5000; i++) {
 			TargetSelector selector = new TargetSelector(grid, route.rest(), 4.4, tool, planes, Priority.NEAREST);
 			Vec3 eye = Vec3.atBottomCenterOf(feet).add(0, 1.62, 0);
 			Move move = route.next(selector, grid, eye, feet, hasBlocks && tool == ToolMode.AREA_3X3);
 			if (move == null) {
-				Area layer = route.layer();
-				long missed = BlockPos.betweenClosedStream(layer.min(), layer.max()).filter(p -> grid.at(p) == Cell.MINE).count();
-				clean += missed == 0 ? 1 : 0;
-				leftovers += missed;
-				takeLeftovers(selector, route.scope(), route.now());
+				long before = left();
+				if (takeLeftover(selector, route.scope(), route.now())) {
+					leftovers += before - left();
+					alone = false;
+					route.changed();
+					continue;
+				}
+				clean += alone ? 1 : 0;
+				alone = true;
 				if (!route.nextLayer()) {
-					takeLeftovers(new TargetSelector(grid, area, 4.4, tool, planes, Priority.NEAREST), area, area);
+					while (takeLeftover(new TargetSelector(grid, area, 4.4, tool, planes, Priority.NEAREST), area, area)) {
+						continue;
+					}
 					return clean;
 				}
 				continue;
@@ -89,12 +96,15 @@ class LaneRouteTest {
 			}
 			switch (move.kind()) {
 				case PLACE -> grid.set(move.pos().getX(), move.pos().getY(), move.pos().getZ(), Cell.SOLID);
-				case MINE -> hit(selector, eye, move.target());
+				case MINE -> {
+					hit(selector, eye, move.target());
+					route.changed();
+				}
 				case WALK, DROP -> {
 					int drop = move.kind() == Kind.DROP ? LaneRoute.TOOL : 1;
 					PathSearch search = new PathSearch(selector, area, feet, new Rules(drop, 1, hasBlocks, 1.62, p -> false), move.pos(), false);
 					if (move.pos().equals(feet) || search.advance(Long.MAX_VALUE) != PathSearch.State.FOUND) {
-						route.failed(feet);
+						route.failed(feet, grid, search::reached);
 					} else {
 						// One step at a time, because the route may find something to hit on the way.
 						step(search.path().getFirst());
@@ -108,19 +118,15 @@ class LaneRouteTest {
 		throw new AssertionError("never finished, at " + feet + " " + log.getLast());
 	}
 
-	/** What the miner does once the lanes are done: the nearest block it can get to, then with the help of a placed one, until there is none. */
-	private void takeLeftovers(TargetSelector selector, Area scope, Area now) {
-		while (true) {
-			PathSearch search = new PathSearch(selector, scope, feet, new Rules(1, 1, hasBlocks, 1.62, p -> false));
-			if (search.advance(Long.MAX_VALUE) != PathSearch.State.FOUND) {
-				if (hasBlocks && tool == ToolMode.AREA_3X3 && patch(selector, now)) {
-					continue;
-				}
-				return;
-			}
-			search.path().forEach(this::step);
-			hit(selector, Vec3.atBottomCenterOf(feet).add(0, 1.62, 0), search.target());
+	/** What the miner does while no lane can go on: the nearest block it can get to, or else one with the help of a placed block. */
+	private boolean takeLeftover(TargetSelector selector, Area scope, Area now) {
+		PathSearch search = new PathSearch(selector, scope, feet, new Rules(1, 1, hasBlocks, 1.62, p -> false));
+		if (search.advance(Long.MAX_VALUE) != PathSearch.State.FOUND) {
+			return hasBlocks && tool == ToolMode.AREA_3X3 && patch(selector, now);
 		}
+		search.path().forEach(this::step);
+		hit(selector, Vec3.atBottomCenterOf(feet).add(0, 1.62, 0), search.target());
+		return true;
 	}
 
 	/** Clears blocks that cannot be hit directly with the help of a placed one. */
@@ -346,6 +352,40 @@ class LaneRouteTest {
 		}
 		assertTrue(byHand < total / 20, "the lanes left " + byHand + " of " + total);
 		assertTrue(never < 40, "never mined: " + never + " of " + total);
+	}
+
+	/** Ores and bedrock are not mined, so they stand in the middle of lanes. A lane goes on behind them. */
+	@Test
+	void oresDoNotStopTheLanes() {
+		Random random = new Random(7);
+		long total = 0;
+		long byHand = 0;
+		for (int n = 0; n < 200; n++) {
+			int width = 5 + random.nextInt(8);
+			int length = 5 + random.nextInt(8);
+			rock(width, length, 3, Cell.SOLID);
+			for (int ore = 0; ore < width * length / 12; ore++) {
+				int x = 1 + random.nextInt(width);
+				int z = 1 + random.nextInt(length);
+				grid.fill(x, 0, z, x, random.nextInt(2), z, Cell.SOLID);
+			}
+			total += left();
+			play(new BlockPos(1, 3, 1), Direction.SOUTH);
+			assertEquals(0, outside, "area " + n);
+			byHand += leftovers;
+		}
+		assertTrue(byHand < total / 20, "the lanes left " + byHand + " of " + total);
+	}
+
+	/** Two blocks up from the floor in the first lane. The route goes round it and still takes the lanes in order. */
+	@Test
+	void goesOnBehindAnOre() {
+		rock(9, 11, 3, Cell.SOLID);
+		grid.fill(2, 0, 5, 2, 1, 5, Cell.SOLID);
+		play(new BlockPos(2, 3, 1), Direction.SOUTH);
+		assertEquals(0, left());
+		assertEquals(0, outside);
+		assertTrue(leftovers <= 9, "the lanes left " + leftovers);
 	}
 
 	/** Dug by hand before the start: a pit in the first corner, deeper than the player may drop. */
