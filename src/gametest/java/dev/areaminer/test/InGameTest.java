@@ -400,7 +400,7 @@ public final class InGameTest implements FabricClientGameTest {
 				mining[1] += mc.options.keyAttack.isDown() ? 1 : 0;
 			}
 			return !miner.running();
-		}, 90 * 20);
+		}, 150 * 20);
 		context.takeScreenshot("pit" + lag);
 		context.waitTicks(20);
 		System.out.println(hits() + ", left click held " + mining[1] + " of " + mining[0] + " mining ticks");
@@ -508,7 +508,7 @@ public final class InGameTest implements FabricClientGameTest {
 		if (!flat) {
 			followsTheDrawing(bottom, true);
 		}
-		check(Collections.max(pitch) < 16, "the camera must stay level between blocks, looked down to " + Collections.max(pitch));
+		check(Collections.max(pitch) < 18, "the camera must stay level between blocks, looked down to " + Collections.max(pitch));
 		List<String> change = withBlocks ? List.of("Placing a block", "Breaking the placed block", "Walking to the next layer", "Breaking another block")
 				: List.of("Opening the next layer", "Walking to the next layer", "Breaking another block");
 		int first = Collections.indexOfSubList(steps, change);

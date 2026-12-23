@@ -282,6 +282,7 @@ public final class Automation {
 			run(mc, mc.player);
 		} finally {
 			Keys.apply(mc);
+			camera.endTick(mc.player);
 			sentLook = mc.player.getViewVector(1);
 		}
 	}
@@ -430,7 +431,7 @@ public final class Automation {
 			if (target == null) {
 				boolean canPlace = Config.TOOL_MODE.get() == Config.ToolMode.AREA_3X3 && Placer.hasSupport(player.getInventory());
 				move = patch != null ? patch.next(selector, eye, feet) : lanes == null ? null : lanes.next(selector, world, eye, feet, canPlace);
-				target = move != null ? move.target() : selector.select(eye, feet, Direction.getApproximateNearest(player.getViewVector(1)), scope);
+				target = move != null ? move.target() : selector.select(eye, feet, Direction.getApproximateNearest(camera.resting(player).view()), scope);
 				if (guiding && move == null && target == null) {
 					// The player may look anywhere. This is how the search looks at it.
 					target = selector.select(eye, feet, Direction.NORTH, scope);
@@ -481,7 +482,7 @@ public final class Automation {
 		Vec3 look = player.getViewVector(1);
 		boolean onTarget = seen != null && seen.getBlockPos().equals(target.pos()) && seen.getDirection() == target.face() && selector.safe(look, feet, target)
 				&& planes.stream().allMatch(plane -> MiningPattern.axis(plane, look, target.face()) == MiningPattern.axis(plane, sentLook, target.face()));
-		// Already on it: leave the camera alone instead of centring on every block.
+		// Already on it: let the turn finish, but do not start a new one to centre on every block.
 		boolean aimed = onTarget || camera.aimAt(player, target.point());
 		if (onTarget && screenCooldown == 0) {
 			Keys.hold(mc.options.keyAttack);

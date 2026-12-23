@@ -22,6 +22,8 @@ public final class Walker {
 	private static final int LOOK_AHEAD = 6;
 	/** Blocks to either side. The player must stay in the column of the lane. */
 	private static final double SWAY = 0.15;
+	/** So close to the end the view is already on what comes next, and the player steps sideways or back instead of turning around. */
+	private static final double SIDESTEP = 2;
 	/** How hard to steer back to the middle. Tuned together with SWAY to stay within 0.35 blocks. */
 	private static final double PULL = 3;
 	/** How far the current speed carries during a one-block fall, as a number of ticks at that speed. */
@@ -164,15 +166,15 @@ public final class Walker {
 		Vec3 view = (arriving ? look : Vec3.atBottomCenterOf(path.get(Math.min(index + 2, path.size() - 1)).pos())).subtract(player.getEyePosition());
 		// A spot right at the feet gives no direction, and one far to the side would mean walking blind.
 		float gaze = view.horizontalDistance() < 1 ? player.getYRot() : yaw(view);
-		if (Math.abs(Mth.wrapDegrees(gaze - heading)) > 60) {
+		if (Math.abs(Mth.wrapDegrees(gaze - heading)) > 60 && !sidestep(delta)) {
 			gaze = heading;
 		}
 		float drift = 3 * Mth.sin(ticks * 0.05F);
 		float nod = 1.5F * Mth.sin(ticks * 0.083F);
 		if (!resting) {
 			resting = true;
-			restYaw = player.getYRot() - drift;
-			restPitch = player.getXRot() - nod;
+			restYaw = camera.resting(player).yaw() - drift;
+			restPitch = camera.resting(player).pitch() - nod;
 		}
 		// Leave the view where it is until the way or the next block is clearly somewhere else.
 		if (Math.abs(Mth.wrapDegrees(gaze - restYaw)) > (arriving ? 25 : 12)) {
@@ -183,7 +185,7 @@ public final class Walker {
 			restPitch = pitch;
 		}
 		camera.aim(player, restYaw + drift, restPitch + nod);
-		if (Math.abs(press(mc, player, heading)) >= 112.5) {
+		if (Math.abs(press(mc, player, heading, sidestep(delta))) >= 112.5) {
 			stuck = Math.max(0, stuck - 1); // still turning
 		}
 	}
@@ -194,7 +196,7 @@ public final class Walker {
 		Vec3 delta = Vec3.atBottomCenterOf(pos).subtract(here);
 		double distance = delta.horizontalDistance();
 		if (Math.abs(delta.y) < 0.1 && distance > 0.25 && straight(grid, here, here.add(delta.scale(Math.min(1, 1 / distance))))) {
-			press(mc, mc.player, yaw(inLine(delta, delta)));
+			press(mc, mc.player, yaw(inLine(delta, delta)), false);
 		}
 	}
 
@@ -207,21 +209,24 @@ public final class Walker {
 	}
 
 	/**
-	 * Presses the forward and side keys that lead towards {@code heading}.
+	 * Presses the movement keys that lead towards {@code heading}.
+	 * @param back also walk backwards, otherwise wait for the view to turn
 	 * @return how far the view is off
 	 */
-	private static float press(Minecraft mc, LocalPlayer player, float heading) {
+	private static float press(Minecraft mc, LocalPlayer player, float heading, boolean back) {
 		float turn = Mth.wrapDegrees(heading - player.getYRot());
 		if (Math.abs(turn) < 67.5) {
 			Keys.hold(mc.options.keyUp);
+		} else if (back && Math.abs(turn) > 112.5) {
+			Keys.hold(mc.options.keyDown);
 		}
-		if (Math.abs(turn) > 22.5 && Math.abs(turn) < 112.5) {
+		if (Math.abs(turn) > 22.5 && Math.abs(turn) < (back ? 157.5 : 112.5)) {
 			Keys.hold(turn > 0 ? mc.options.keyRight : mc.options.keyLeft);
 		}
 		return turn;
 	}
 
-	/** Edges, climbs and drops: face the next block and take it straight. */
+	/** Edges, climbs and drops: turn to the next block and take it straight. */
 	private void careful(Minecraft mc, LocalPlayer player, BlockPos feet, BlockPos pos, Vec3 delta) {
 		resting = false;
 		double distance = delta.horizontalDistance();
@@ -231,17 +236,28 @@ public final class Walker {
 			land(mc, player, delta);
 			return;
 		}
-		if (distance > 0.05) {
-			camera.aim(player, heading, level(player.getXRot()));
+		boolean sidestep = sidestep(delta);
+		if (sidestep) {
+			camera.aimAt(player, look);
+		} else if (distance > 0.05) {
+			// On the way down to the next layer the blocks before and after it are both low, so do not look up in between.
+			camera.aim(player, heading, look == null && index == path.size() - 1 ? camera.resting(player).pitch() : level(player.getXRot()));
 		}
-		if (facing) {
+		if (pos.getY() == feet.getY()) {
+			facing = Math.abs(press(mc, player, heading, sidestep)) < 112.5;
+		} else if (facing) {
 			Keys.hold(mc.options.keyUp);
 			if (pos.getY() > feet.getY() && distance < 1.4) {
 				Keys.hold(mc.options.keyJump);
 			}
-		} else {
+		}
+		if (!facing) {
 			stuck = Math.max(0, stuck - 1); // still turning
 		}
+	}
+
+	private boolean sidestep(Vec3 delta) {
+		return look != null && index == path.size() - 1 && delta.y == 0 && delta.horizontalDistance() < SIDESTEP;
 	}
 
 	/** Keeps the height the player already looks at when it is a normal one, so the view does not dip between two blocks. */

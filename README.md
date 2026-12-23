@@ -6,7 +6,7 @@ A client-side Fabric mod for Minecraft 1.21.11. It mines the area you select wit
 
 ## Download
 
-[Download auto-area-miner-1.6.0.zip](https://github.com/XylexSki/donut-area-miner/raw/main/download/auto-area-miner-1.6.0.zip). Unzip it and put the `.jar` in your `mods` folder together with [Fabric API](https://modrinth.com/mod/fabric-api) for 1.21.11, on Fabric Loader 0.19.0 or newer.
+[Download auto-area-miner-1.6.1.zip](https://github.com/XylexSki/donut-area-miner/raw/main/download/auto-area-miner-1.6.1.zip). Unzip it and put the `.jar` in your `mods` folder together with [Fabric API](https://modrinth.com/mod/fabric-api) for 1.21.11, on Fabric Loader 0.19.0 or newer.
 
 ## Build and run
 
@@ -16,7 +16,7 @@ You need JDK 21. Nothing else has to be installed.
 ./gradlew build
 ```
 
-The mod is `build/libs/auto-area-miner-1.6.0.jar`.
+The mod is `build/libs/auto-area-miner-1.6.1.jar`.
 
 To try it in a development client:
 
@@ -105,7 +105,7 @@ Every tick does one thing, in this order: safety checks, item moves, shop, home,
 | `world` | Selection, simplified view of nearby blocks |
 | `mining` | 3x3 shape and target choice, never outside the area |
 | `nav` | Lanes, path search and walking |
-| `camera` | Turning |
+| `camera`, `mixin` | Turning, in every frame |
 | `action` | Wooden hoe clicks, keys, block placing, item moves, eating |
 | `command` | Shop, home, prices, webhook |
 | `gui` | Menu, status text, outlines |
@@ -115,7 +115,7 @@ Every tick does one thing, in this order: safety checks, item moves, shop, home,
 LICENSE
 README.md
 build.gradle
-download/auto-area-miner-1.6.0.zip
+download/auto-area-miner-1.6.1.zip
 gradle.properties
 gradle/wrapper/gradle-wrapper.jar
 gradle/wrapper/gradle-wrapper.properties
@@ -148,6 +148,7 @@ src/main/java/dev/areaminer/gui/Row.java
 src/main/java/dev/areaminer/mining/MiningPattern.java
 src/main/java/dev/areaminer/mining/Target.java
 src/main/java/dev/areaminer/mining/TargetSelector.java
+src/main/java/dev/areaminer/mixin/GameRendererMixin.java
 src/main/java/dev/areaminer/nav/LaneRoute.java
 src/main/java/dev/areaminer/nav/Patch.java
 src/main/java/dev/areaminer/nav/PathSearch.java
@@ -158,6 +159,7 @@ src/main/java/dev/areaminer/world/Grid.java
 src/main/java/dev/areaminer/world/Selection.java
 src/main/java/dev/areaminer/world/WorldGrid.java
 src/main/resources/assets/autoareaminer/lang/en_us.json
+src/main/resources/autoareaminer.mixins.json
 src/main/resources/fabric.mod.json
 src/test/java/dev/areaminer/CameraMotionTest.java
 src/test/java/dev/areaminer/ConfigTest.java
@@ -241,9 +243,9 @@ An offer is matched by item type only, so read the enchantments yourself before 
 
 | Setting | Default | Allowed | What it does |
 |---|---|---|---|
-| Interpolation Camera | on | on, off | Smooth camera: draw each turn across every frame and slow down near the target, instead of jumping 20 times a second. |
-| Aim speed | 1.7 - 27.77 | 1 to 90 (min, max) | Camera speed in degrees per tick (20 ticks a second), 1 to 90. It caps yaw and pitch together. Set both endpoints equal for a fixed speed. |
-| Vary Aim Speed | on | on, off | Smoothly change speed within the Aim speed range during a turn. When off, one speed is picked per turn. Equal endpoints give a fixed speed. Turns shorter than one tick still snap. |
+| Interpolation Camera | on | on, off | Smooth camera: every turn speeds up and slows down gently and is drawn in every frame, instead of jumping 20 times a second. |
+| Aim speed | 1.7 - 27.77 | 1 to 90 (min, max) | Top speed of the camera in degrees per tick (20 ticks a second), 1 to 90. It caps yaw and pitch together. Lower is calmer but mines slower. Set both endpoints equal for a fixed top speed. |
+| Vary Aim Speed | on | on, off | Smoothly change speed within the Aim speed range during a turn. When off, one speed is picked per turn. Equal endpoints give a fixed top speed. |
 | Humanized camera | off | on, off | Add a slight curve and small timing changes to each turn. For looks only: it does not hide automation from a server. |
 | Humanize amount | 40 | 0 to 100 | Percent. Higher means wider curves and longer pauses before a turn. Every turn still ends on its target. |
 

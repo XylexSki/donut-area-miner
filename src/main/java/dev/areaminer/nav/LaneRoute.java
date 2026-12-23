@@ -362,7 +362,7 @@ public final class LaneRoute {
 		if (!grid.at(gate).passable()) {
 			BlockPos away = gate.relative(in(), 2);
 			if (!feet.equals(away)) {
-				return walk(away, "Walking to the edge");
+				return walk(away, gate, "Walking to the edge");
 			}
 			broken = true;
 			return hit(allowed(selector, eye, feet, gate, in().getOpposite()), feet, "Breaking the placed block");
@@ -372,17 +372,17 @@ public final class LaneRoute {
 			if (trick && !broken && places < MAX_PLACES) {
 				BlockPos away = gate.relative(in(), 2);
 				if (!feet.equals(away)) {
-					return walk(away, "Walking to the edge");
+					return walk(away, gate, "Walking to the edge");
 				}
 				places++;
 				return new Move(Kind.PLACE, gate, null, null, "Placing a block");
 			}
-			return feet.equals(stand) ? hit(allowed(selector, eye, feet, ground, Direction.DOWN), feet, "Opening the next layer") : walk(stand, "Walking to the edge");
+			return feet.equals(stand) ? hit(allowed(selector, eye, feet, ground, Direction.DOWN), feet, "Opening the next layer") : walk(stand, gate, "Walking to the edge");
 		}
 		boolean there = feet.equals(stand);
 		Target next = ground.getY() < floor(layer) ? null : allowed(selector, there ? eye : Vec3.atBottomCenterOf(stand).add(0, height, 0), stand, ground, Direction.DOWN);
 		if (next != null) {
-			return there ? hit(next, feet, "Breaking another block") : walk(stand, "Walking to the next layer");
+			return there ? hit(next, feet, "Breaking another block") : walk(stand, ground.above(), "Walking to the next layer");
 		}
 		return drop(ground.above());
 	}
@@ -454,6 +454,11 @@ public final class LaneRoute {
 	/** Without a target, or after too many hits, this leads nowhere and so counts as failed. */
 	private Move hit(Target target, BlockPos feet, String status) {
 		return target == null || tries++ > MAX_TRIES ? walk(feet, status) : new Move(Kind.MINE, feet, target, null, status);
+	}
+
+	/** @param next what comes after the walk, to look there already */
+	private static Move walk(BlockPos pos, BlockPos next, String status) {
+		return new Move(Kind.WALK, pos, null, Vec3.atBottomCenterOf(next), status);
 	}
 
 	private static Move drop(BlockPos pos) {

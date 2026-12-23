@@ -12,7 +12,6 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
-import net.fabricmc.fabric.api.client.rendering.v1.world.WorldRenderEvents;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -40,8 +39,6 @@ public final class AutoAreaMiner implements ClientModInitializer {
 		HudElementRegistry.addLast(Identifier.fromNamespaceAndPath(ID, "status"), Overlay::hud);
 		// Start of tick: keys and camera set here are used by vanilla in the same tick.
 		ClientTickEvents.START_CLIENT_TICK.register(this::tick);
-		WorldRenderEvents.END_EXTRACTION.register(context ->
-				AUTOMATION.frame(Minecraft.getInstance(), Minecraft.getInstance().getDeltaTracker().getGameTimeDeltaPartialTick(true)));
 		ClientPlayConnectionEvents.DISCONNECT.register((handler, mc) -> mc.execute(() -> AUTOMATION.stop(mc, "Disconnected", true)));
 	}
 

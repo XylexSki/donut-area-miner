@@ -262,12 +262,12 @@ public final class Config {
 
 	// ---- Camera ----
 	public static final Bool INTERPOLATE = add("Camera", new Bool("interpolation", "Interpolation Camera", true,
-			"Smooth camera: draw each turn across every frame and slow down near the target, instead of jumping 20 times a second."));
+			"Smooth camera: every turn speeds up and slows down gently and is drawn in every frame, instead of jumping 20 times a second."));
 	public static final Range AIM_SPEED = add("Camera", new Range("aim_speed", "Aim speed", 1.7, 27.77, 1, 90, 0.01,
-			"Camera speed in degrees per tick (20 ticks a second), 1 to 90. It caps yaw and pitch together. Set both endpoints equal for a fixed speed."));
+			"Top speed of the camera in degrees per tick (20 ticks a second), 1 to 90. It caps yaw and pitch together. Lower is calmer but mines slower. Set both endpoints equal for a fixed top speed."));
 	public static final Bool VARY = add("Camera", new Bool("vary_aim_speed", "Vary Aim Speed", true,
 			"Smoothly change speed within the Aim speed range during a turn. When off, one speed is picked per turn. "
-					+ "Equal endpoints give a fixed speed. Turns shorter than one tick still snap."));
+					+ "Equal endpoints give a fixed top speed."));
 	public static final Bool HUMANIZE = add("Camera", new Bool("humanize", "Humanized camera", false,
 			"Add a slight curve and small timing changes to each turn. For looks only: it does not hide automation from a server."));
 	public static final Num HUMANIZE_AMOUNT = add("Camera", new Num("humanize_amount", "Humanize amount", 40, 0, 100, 1,
