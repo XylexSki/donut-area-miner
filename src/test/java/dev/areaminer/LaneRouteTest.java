@@ -45,6 +45,8 @@ class LaneRouteTest {
 	private int outside;
 	private int early;
 	private int patches;
+	/** Lane hits on another block than the middle one of the 3x3. */
+	private int offMiddle;
 	/** Blocks the lanes did not clear by themselves. */
 	private int leftovers;
 
@@ -65,7 +67,7 @@ class LaneRouteTest {
 		planes = EnumSet.of(Plane.FACE, Plane.LOOK, Plane.FACING);
 		walked.clear();
 		log.clear();
-		hits = outside = early = patches = leftovers = 0;
+		hits = outside = early = patches = leftovers = offMiddle = 0;
 		LaneRoute route = new LaneRoute(area, feet, facing);
 		int clean = 0;
 		boolean alone = true;
@@ -97,6 +99,8 @@ class LaneRouteTest {
 			switch (move.kind()) {
 				case PLACE -> grid.set(move.pos().getX(), move.pos().getY(), move.pos().getZ(), Cell.SOLID);
 				case MINE -> {
+					BlockPos off = move.target().pos().subtract(move.pos());
+					offMiddle += !move.status().equals("Mining") || off.getY() == 1 && (off.getX() == 0 || off.getZ() == 0) ? 0 : 1;
 					hit(selector, eye, move.target());
 					route.changed();
 				}
@@ -323,6 +327,29 @@ class LaneRouteTest {
 		}
 	}
 
+	/** Block by block the middles of some 3x3 are gone. A placed block makes up for each, and the snake stays the same. */
+	@Test
+	void fillsMissingMiddles() {
+		for (Plane plane : List.of(Plane.FACING, Plane.FACE, Plane.LOOK)) {
+			kind = plane;
+			rock(9, 12, 3, Cell.SOLID);
+			grid.fill(-9, 0, -9, 18, 12, 0, Cell.OPEN);
+			play(at(2, -1), Direction.SOUTH);
+			List<BlockPos> snake = List.copyOf(walked);
+			int full = hits;
+			assertFalse(log.contains("Placing a block"));
+
+			rock(9, 12, 3, Cell.SOLID);
+			grid.fill(-9, 0, -9, 18, 12, 0, Cell.OPEN).set(2, 1, 4, Cell.OPEN).set(2, 1, 5, Cell.OPEN).set(5, 1, 7, Cell.OPEN).set(8, 1, 8, Cell.OPEN);
+			assertEquals(1, play(at(2, -1), Direction.SOUTH));
+			assertEquals(4, log.stream().filter("Placing a block"::equals).count(), log.toString());
+			assertEquals(snake, walked);
+			assertEquals(full, hits);
+			assertEquals(0, left());
+			assertEquals(0, outside);
+		}
+	}
+
 	/** Half of them stand free, half are surrounded by rock. */
 	@Test
 	void cavesDoNotStopTheLanes() {
@@ -330,6 +357,7 @@ class LaneRouteTest {
 		long total = 0;
 		long byHand = 0;
 		long never = 0;
+		int off = 0;
 		for (int n = 0; n < 300; n++) {
 			int width = 5 + random.nextInt(9);
 			int length = 5 + random.nextInt(9);
@@ -349,8 +377,10 @@ class LaneRouteTest {
 			assertEquals(0, outside, "platform " + n);
 			byHand += leftovers;
 			never += left();
+			off += offMiddle;
 		}
-		assertTrue(byHand < total / 20, "the lanes left " + byHand + " of " + total);
+		assertTrue(byHand < total / 100, "the lanes left " + byHand + " of " + total);
+		assertTrue(off < 30, off + " hits beside the lanes");
 		assertTrue(never < 40, "never mined: " + never + " of " + total);
 	}
 

@@ -7,8 +7,10 @@ import dev.areaminer.world.Area;
 import dev.areaminer.world.Cell;
 import dev.areaminer.world.Grid;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
@@ -19,6 +21,7 @@ import net.minecraft.world.phys.Vec3;
 
 /**
  * Mines an area in lanes: up one lane, across, down the next. A layer is up to three blocks high, the height of the 3x3.
+ * Where the middle of a 3x3 is missing, a block is placed there and broken, so every hit stays on the lane.
  * The next layer starts where the last one ended: place a block at the edge and break it, which takes the block below along.
  * Then break the one under that and walk down. With an upright 3x3 this opens exactly the first row of the layer.
  * Columns count from the first lane's side and rows from the near edge, both starting at 1.
@@ -43,6 +46,8 @@ public final class LaneRoute {
 	public static final int TOOL = 3;
 	private static final int MAX_TRIES = 30;
 	private static final int MAX_PLACES = 2;
+	/** Tries that placing a block in the middle counts for, so a server that refuses it is asked four times. */
+	private static final int PLACE_TRIES = 10;
 	private static final int STOPS_PER_TICK = 2000;
 
 	private final Area area;
@@ -64,6 +69,8 @@ public final class LaneRoute {
 	private final Set<Stop> dead = new HashSet<>();
 	/** Stops there was no way to. */
 	private final Set<Stop> blocked = new HashSet<>();
+	/** Empty middles that got a block, and how often each was tried. */
+	private final Map<BlockPos, Integer> filled = new HashMap<>();
 	/** True when stops were passed over that may be in reach later. */
 	private boolean skipped;
 	/** True when something was hit since the route last started over. */
@@ -129,7 +136,7 @@ public final class LaneRoute {
 				stop = seek(world, selector.grid(), feet);
 			}
 			if (stop != null) {
-				return ahead(() -> mine(selector, eye, feet));
+				return ahead(() -> mine(selector, eye, feet, canPlace));
 			}
 			if (!skipped || feet.getY() <= top()) {
 				return null;
@@ -171,7 +178,7 @@ public final class LaneRoute {
 		blocked.clear();
 	}
 
-	private Move mine(TargetSelector selector, Vec3 eye, BlockPos feet) {
+	private Move mine(TargetSelector selector, Vec3 eye, BlockPos feet, boolean canPlace) {
 		Stop stop = seek(selector.grid(), selector.grid(), feet);
 		if (stop == null) {
 			return waiting(feet, "Mining");
@@ -183,11 +190,18 @@ public final class LaneRoute {
 		if (cleared(selector.grid(), stop.slice)) {
 			return walk(stop.feet, "Walking the lane");
 		}
+		Move onward = new Move(Kind.WALK, stop.feet, null, Vec3.atCenterOf(stop.feet.relative(stop.facing).above()), "Walking the lane");
 		if (near(stop, feet)) {
 			Target target = null;
 			if (selector.mode() == ToolMode.AREA_3X3) {
 				// Straight ahead clears the whole slice in one hit. Anything else would spoil the next lane.
 				BlockPos middle = stop.feet.relative(stop.facing).above();
+				if (stop.slice.contains(middle) && (filled.containsKey(middle) || canPlace)) {
+					Move fill = fill(selector, eye, feet, stop, middle, onward);
+					if (fill != null) {
+						return fill;
+					}
+				}
 				target = selector.select(eye, feet, stop.facing, new Area(middle, middle).clip(stop.slice));
 			}
 			if (target == null) {
@@ -197,7 +211,47 @@ public final class LaneRoute {
 				return new Move(Kind.MINE, stop.feet, target, null, "Mining");
 			}
 		}
-		return new Move(Kind.WALK, stop.feet, null, Vec3.atCenterOf(stop.feet.relative(stop.facing).above()), "Walking the lane");
+		return onward;
+	}
+
+	/**
+	 * Hitting any other block of the slice would take blocks of the next lane along, which then has no middle either. So put one there and break it.
+	 * @return null when that is not needed or not possible
+	 */
+	private Move fill(TargetSelector selector, Vec3 eye, BlockPos feet, Stop stop, BlockPos middle, Move onward) {
+		Grid grid = selector.grid();
+		boolean placed = filled.containsKey(middle) && grid.at(middle).floor();
+		if (!placed && grid.at(middle) != Cell.OPEN || filled.getOrDefault(middle, 0) > MAX_TRIES) {
+			return null;
+		}
+		if (placed) {
+			Target target = allowed(selector, eye, feet, middle, stop.facing);
+			filled.merge(middle, 1, Integer::sum);
+			return target == null ? null : new Move(Kind.MINE, stop.feet, target, null, "Breaking the placed block");
+		}
+		Target target = new Target(middle, stop.facing.getOpposite(), Vec3.atCenterOf(middle).relative(stop.facing, -0.5));
+		int distance = distance(stop, feet);
+		if (distance < 0 || !selector.safe(target.point().subtract(eye), feet, target)) {
+			return null;
+		}
+		if (holds(selector, eye, middle)) {
+			filled.merge(middle, PLACE_TRIES, Integer::sum);
+			return new Move(Kind.PLACE, middle, null, null, "Placing a block");
+		}
+		return distance > 0 && standable(grid, stop.feet) ? onward : null;
+	}
+
+	/** True when the player sees a block next to {@code pos} to place another one against. */
+	private static boolean holds(TargetSelector selector, Vec3 eye, BlockPos pos) {
+		for (Direction side : Direction.values()) {
+			BlockPos next = pos.relative(side);
+			Direction face = side.getOpposite();
+			if (selector.grid().at(next).floor() && TargetSelector.aimPoints(next, face).stream().anyMatch(point -> eye.distanceTo(point) <= selector.reach()
+					&& eye.subtract(point).dot(Vec3.atLowerCornerOf(face.getUnitVec3i())) > 0.1 && selector.grid().sees(eye, point, face, next))) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**
@@ -282,6 +336,7 @@ public final class LaneRoute {
 		layer++;
 		rewind();
 		dead.clear();
+		filled.clear();
 		closed = false;
 		descending = above = true;
 		openAt(0);

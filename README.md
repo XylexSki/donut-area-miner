@@ -6,7 +6,7 @@ A client-side Fabric mod for Minecraft 1.21.11. It mines the area you select wit
 
 ## Download
 
-[Download auto-area-miner-1.6.1.zip](https://github.com/XylexSki/donut-area-miner/raw/main/download/auto-area-miner-1.6.1.zip). Unzip it and put the `.jar` in your `mods` folder together with [Fabric API](https://modrinth.com/mod/fabric-api) for 1.21.11, on Fabric Loader 0.19.0 or newer.
+[Download auto-area-miner-1.6.2.zip](https://github.com/XylexSki/donut-area-miner/raw/main/download/auto-area-miner-1.6.2.zip). Unzip it and put the `.jar` in your `mods` folder together with [Fabric API](https://modrinth.com/mod/fabric-api) for 1.21.11, on Fabric Loader 0.19.0 or newer.
 
 ## Build and run
 
@@ -16,7 +16,7 @@ You need JDK 21. Nothing else has to be installed.
 ./gradlew build
 ```
 
-The mod is `build/libs/auto-area-miner-1.6.1.jar`.
+The mod is `build/libs/auto-area-miner-1.6.2.jar`.
 
 To try it in a development client:
 
@@ -72,9 +72,10 @@ With `Mining pattern` on **Lanes** (default) the mod mines like this, from the t
 4. The next layer runs the same way, starting where the last one ended.
 
 - A layer is up to 3 blocks high, the height of the 3x3.
+- **Middle block missing?** The mod places a block in the hole and breaks it, which clears the full 3x3. So it stays on the lane and the next lanes keep their middle blocks.
 - **Nothing outside the selection is broken.** A hit is only made if the whole 3x3 fits inside. The one exception is a selection 1 block high, see below.
 - Blocks no such hit can reach get a helper: the mod places a block in the right spot and breaks it. What still cannot be done stays, and the mod says how many blocks are left. Areas less than 3 wide or high inside solid rock are the usual case.
-- Step 3 and the helper need a `Support` block in your inventory (Deepslate unless you change it) and a 3x3 tool. Without them the mod digs down at the edge and may leave a few blocks.
+- Step 3, missing middles and the helper need a `Support` block in your inventory (Deepslate unless you change it) and a 3x3 tool. Without them the mod digs down at the edge and may leave a few blocks.
 - To enter the first layer from above, stand on top of the area. If its side is open, the mod walks in from there.
 - If something that is not mined, like an ore or bedrock, blocks a lane, the mod goes around it, and comes back to the parts it had to pass over as soon as there is a way. What no lane can reach, or what was not loaded yet, is mined nearest first before the next layer.
 - **Selected only the top blocks?** Stand on them and start. The mod goes down and mines a full layer, 3 blocks deep, so 2 blocks below your selection. Set `Flat area depth` to 1 to mine only what you selected. Seen from the side, a selection 1 block high uses the nearest block.
@@ -115,7 +116,7 @@ Every tick does one thing, in this order: safety checks, item moves, shop, home,
 LICENSE
 README.md
 build.gradle
-download/auto-area-miner-1.6.1.zip
+download/auto-area-miner-1.6.2.zip
 gradle.properties
 gradle/wrapper/gradle-wrapper.jar
 gradle/wrapper/gradle-wrapper.properties
@@ -223,7 +224,7 @@ An offer is matched by item type only, so read the enchantments yourself before 
 | Setting | Default | Allowed | What it does |
 |---|---|---|---|
 | Target blocks | minecraft:stone, minecraft:deepslate, minecraft:cobblestone, minecraft:cobbled_deepslate, minecraft:granite, minecraft:diorite, minecraft:andesite, minecraft:tuff, minecraft:netherrack | block ids, comma separated | Blocks to mine. Full cubes only. Support blocks placed by the mod are never mined again. |
-| Support | Deepslate | Auto, Deepslate, Cobbled Deepslate, Cobblestone, Stone, Netherrack, Dirt | Choose the block used for bridges, steps and fluid seals. Auto uses common full blocks you already carry. |
+| Support | Deepslate | Auto, Deepslate, Cobbled Deepslate, Cobblestone, Stone, Netherrack, Dirt | Choose the block used for bridges, steps, fluid seals and missing middle blocks of a 3x3. Auto uses common full blocks you already carry. |
 | Place delay | 3 - 12 | 0 to 20 (min, max) | Total ticks between placements, sampled once per placement in the selected range. No fixed delay is added. Equal endpoints give a fixed delay; placement confirmations still apply. |
 | Seal fluids | on | on, off | Place a support block into open lava or water that touches a target. Hidden pockets are never opened, so blocks around them are skipped. |
 

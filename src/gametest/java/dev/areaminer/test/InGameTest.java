@@ -66,6 +66,16 @@ public final class InGameTest implements FabricClientGameTest {
 				});
 			}
 			scenario("minesInLanesPastBedrock", this::minesInLanesPastBedrock);
+			for (Config.Plane kind : new Config.Plane[] {Config.Plane.FACING, Config.Plane.FACE, Config.Plane.LOOK}) {
+				scenario("fillsMissingMiddlesWith" + kind.name(), () -> {
+					FakeServer.kind = kind;
+					fillsMissingMiddles();
+				});
+			}
+			scenario("fillsMissingMiddlesWithLag", () -> {
+				FakeServer.lag = 4;
+				fillsMissingMiddles();
+			});
 			scenario("guideTouchesNothing", this::guideTouchesNothing);
 			for (Config.Plane kind : new Config.Plane[] {Config.Plane.FACING, Config.Plane.FACE}) {
 				scenario("guideLeadsAPlayerWith" + kind.name(), () -> {
@@ -514,12 +524,44 @@ public final class InGameTest implements FabricClientGameTest {
 		int first = Collections.indexOfSubList(steps, change);
 		int second = Collections.lastIndexOfSubList(steps, change);
 		check(first >= 0 && (flat || second > first), "each layer starts with " + change);
-		check(steps.stream().filter(change.getFirst()::equals).count() == (flat ? 1 : 2), "nothing else is placed or opened");
+		// Digging down, a tool that cuts flat takes the first middle block of the layer along. That one is filled in.
+		int each = withBlocks && FakeServer.kind != Config.Plane.FACING ? 2 : 1;
+		check(steps.stream().filter(change.getFirst()::equals).count() == (flat ? 1 : 2) * each, "nothing else is placed or opened");
 		check(count(Blocks.DEEPSLATE, 5, Y + 3, Y + 6) == 0, "blocks left, " + miner.status());
 		int left = count(Blocks.DEEPSLATE, 5, Y, Y + 2) - (flat ? 8 * 7 * 3 : 0);
 		// Without a placed block, up to three can only be hit together with the ground under the area.
 		check(left >= 0 && left <= (withBlocks ? 0 : 3), left + " left, " + miner.status());
 		reported(left);
+	}
+
+	/** Six wide and nine long, entered from its open side. The middle block of three slices is gone, once two in a row. */
+	private void fillsMissingMiddles() {
+		command("fill -3 " + Y + " -4 2 " + (Y + 2) + " 4 deepslate");
+		List<BlockPos> holes = List.of(new BlockPos(-2, Y + 1, -2), new BlockPos(-2, Y + 1, 1), new BlockPos(-2, Y + 1, 2), new BlockPos(1, Y + 1, -1));
+		for (BlockPos hole : holes) {
+			command("setblock " + hole.getX() + " " + hole.getY() + " " + hole.getZ() + " air");
+		}
+		command("tp @a -1.5 " + Y + " -6.5 0 0");
+		give("netherite_pickaxe[enchantments={efficiency:5}]", "deepslate 32");
+		select(-3, Y, -4, 2, Y + 2, 4);
+		context.waitTicks(10);
+		List<BlockPos> placed = new ArrayList<>();
+		start();
+		context.waitFor(mc -> {
+			for (BlockPos hole : holes) {
+				if (mc.level.getBlockState(hole).is(Blocks.DEEPSLATE) && !placed.contains(hole)) {
+					placed.add(hole);
+				}
+			}
+			return !miner.running();
+		}, 60 * 20);
+		System.out.println(hits() + ", filled " + placed);
+		stayedInside();
+		unhurt();
+		check(miner.status().equals("Area finished") && count(Blocks.DEEPSLATE, 5, Y, Y + 2) == 0, "all clear, " + miner.status());
+		check(placed.equals(holes), "every hole is filled, in the order of the lanes: " + placed);
+		// 6 x 9 x 3 blocks, nine at a time
+		check(FakeServer.HITS.size() == 18, "each hit takes a full 3x3, took " + FakeServer.HITS.size());
 	}
 
 	/** Everything that would make the miner act is switched on, and still nothing may happen. */

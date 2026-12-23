@@ -236,7 +236,7 @@ public final class Config {
 			"block ids, comma separated", Config::block,
 			"Blocks to mine. Full cubes only. Support blocks placed by the mod are never mined again."));
 	public static final Choice<Support> SUPPORT = add("Blocks", new Choice<>("support", "Support", Support.DEEPSLATE,
-			"Choose the block used for bridges, steps and fluid seals. Auto uses common full blocks you already carry."));
+			"Choose the block used for bridges, steps, fluid seals and missing middle blocks of a 3x3. Auto uses common full blocks you already carry."));
 	public static final Range PLACE_DELAY = add("Blocks", new Range("place_delay", "Place delay", 3, 12, 0, 20, 1,
 			"Total ticks between placements, sampled once per placement in the selected range. No fixed delay is added. "
 					+ "Equal endpoints give a fixed delay; placement confirmations still apply."));
