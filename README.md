@@ -1,12 +1,12 @@
 # Auto Area Miner
 
-A client-side Fabric mod for Minecraft 1.21.11. It mines the area you select with a 3x3 tool, lane by lane and layer by layer, walks through caves inside that area, and gives control back the moment you touch a key or the mouse.
+A client-side Fabric mod for Minecraft 1.21.11. It mines the area you select with a 3x3 tool, lane by lane and layer by layer, walks through caves inside that area, and gives control back the moment you touch a key or the mouse. Or let it [only show you the way](#mining-guide) and mine yourself.
 
 **Check the server's rules first.** Many servers ban automated mining. This mod does nothing to hide itself, and "Humanized camera" is only for looks.
 
 ## Download
 
-[Download auto-area-miner-1.5.0.zip](https://github.com/XylexSki/donut-area-miner/raw/main/download/auto-area-miner-1.5.0.zip). Unzip it and put the `.jar` in your `mods` folder together with [Fabric API](https://modrinth.com/mod/fabric-api) for 1.21.11, on Fabric Loader 0.19.0 or newer.
+[Download auto-area-miner-1.6.0.zip](https://github.com/XylexSki/donut-area-miner/raw/main/download/auto-area-miner-1.6.0.zip). Unzip it and put the `.jar` in your `mods` folder together with [Fabric API](https://modrinth.com/mod/fabric-api) for 1.21.11, on Fabric Loader 0.19.0 or newer.
 
 ## Build and run
 
@@ -16,7 +16,7 @@ You need JDK 21. Nothing else has to be installed.
 ./gradlew build
 ```
 
-The mod is `build/libs/auto-area-miner-1.5.0.jar`.
+The mod is `build/libs/auto-area-miner-1.6.0.jar`.
 
 To try it in a development client:
 
@@ -49,6 +49,18 @@ The two blocks are opposite corners of the box, and both are part of it. If you 
 - The selection is only in your own game. It is forgotten when you leave or switch servers.
 - Up to 4,000,000 blocks can be mined at once.
 - While you hold the wooden hoe it does not break blocks, till the ground or open chests, and these clicks are not sent to the server. Hitting mobs and every other item work as usual.
+
+### Mining guide
+
+Turn on `Guide only` in the settings, then start with **K** as usual. The mod shows what to do and you do it:
+
+- **Red line:** the rest of the snake route in this layer.
+- **Marked block:** the next one to mine. For a 3x3 tool it is the middle of the 3x3.
+- **Line with a square at its end:** where to stand next.
+- **Text in the corner:** what to do now, and which layer and lane you are in.
+- Sometimes it asks you to place a block, then break it. That opens the next layer cleanly. Over a gap it marks where to place blocks to walk on.
+
+The mod presses no key, turns no camera, moves no item and sends no command in this mode, so shop, home and auto-eat are off too. It cannot stop you from hitting a block outside the area. It pauses when you leave the area or your tool is missing or nearly worn out. The guide always uses lanes.
 
 ### Mining pattern
 
@@ -88,7 +100,7 @@ Every tick does one thing, in this order: safety checks, item moves, shop, home,
 | Package | Job |
 |---|---|
 | `AutoAreaMiner` | Start-up, keybinds, events |
-| `Automation`, `Safety` | Main loop, pause and stop rules |
+| `Automation`, `Safety` | Main loop, guide, pause and stop rules |
 | `config` | All settings, validation, saving |
 | `world` | Selection, simplified view of nearby blocks |
 | `mining` | 3x3 shape and target choice, never outside the area |
@@ -103,7 +115,7 @@ Every tick does one thing, in this order: safety checks, item moves, shop, home,
 LICENSE
 README.md
 build.gradle
-download/auto-area-miner-1.5.0.zip
+download/auto-area-miner-1.6.0.zip
 gradle.properties
 gradle/wrapper/gradle-wrapper.jar
 gradle/wrapper/gradle-wrapper.properties
@@ -194,6 +206,7 @@ An offer is matched by item type only, so read the enchantments yourself before 
 
 | Setting | Default | Allowed | What it does |
 |---|---|---|---|
+| Guide only | off | on, off | Only show the route and the next block. You do all the mining, walking and placing, the mod presses nothing. A change counts from the next start. |
 | Tool mode | 3x3 tool | 3x3 tool, Single block | 3x3 tool: break one block and let the server or item clear the other eight. Single block: break every block one by one. |
 | 3x3 plane | Auto | Auto, Always upright, Block face, Look direction | How your tool lines up its 3x3. Auto: only make hits that stay inside the area for every kind of tool, and find out which one you have. Always upright: a wall across the way you face, even when you hit the floor. Block face: flat on the face you hit. Look direction: across your view, flat when you look down. |
 | 3x3 update wait | 4 | 0 to 20 | Extra ticks the server gets to remove the other blocks of a 3x3 before the mod hits them again. Your ping is added to it. Mining goes on meanwhile. |

@@ -32,14 +32,17 @@ public final class Overlay {
 			return;
 		}
 		List<String> lines = new ArrayList<>();
-		lines.add("Auto Area Miner: " + miner.status());
+		lines.add((miner.guiding() ? "Mining guide: " : "Auto Area Miner: ") + miner.status());
+		if (miner.guiding() && miner.route() != null) {
+			lines.add(miner.route().progress());
+		}
 		if (!miner.shopNote().isEmpty() && !miner.shopNote().equals(miner.status())) {
 			lines.add("Shop: " + miner.shopNote());
 		}
 		if (Config.DEBUG.get()) {
 			lines.add("Hits " + miner.mined() + ", path " + miner.walker().remaining().size()
 					+ ", target " + (miner.target() == null ? "none" : miner.target().pos().toShortString()));
-			lines.add("Hunger " + mc.player.getFoodData().getFoodLevel() + " of 20, " + (Config.EAT_AT.asInt() == 0 ? "auto-eat is off" : "eats at " + Config.EAT_AT.asInt()
+			lines.add("Hunger " + mc.player.getFoodData().getFoodLevel() + " of 20, " + (miner.guiding() || Config.EAT_AT.asInt() == 0 ? "auto-eat is off" : "eats at " + Config.EAT_AT.asInt()
 					+ ", " + Config.FOOD.get() + (Eater.slot(mc.player.getInventory()) < 0 ? " not" : "") + " in the hotbar"));
 		}
 		int width = lines.stream().mapToInt(mc.font::width).max().orElse(0);
@@ -53,7 +56,7 @@ public final class Overlay {
 	/** Must run inside a client tick, where the game collects outlines. */
 	public static void world(Minecraft mc) {
 		Automation miner = AutoAreaMiner.AUTOMATION;
-		if (!Config.SHOW_AREA.get() || !miner.running() && !(mc.screen instanceof ClickGui) && !SelectionWand.holding(mc.player)) {
+		if (!miner.guiding() && !Config.SHOW_AREA.get() || !miner.running() && !(mc.screen instanceof ClickGui) && !SelectionWand.holding(mc.player)) {
 			return;
 		}
 		int color = Config.ACCENT.get().color;
@@ -61,8 +64,8 @@ public final class Overlay {
 		if (area != null) {
 			Gizmos.cuboid(AABB.encapsulatingFullBlocks(area.min(), area.max()), GizmoStyle.stroke(color, 2)).setAlwaysOnTop();
 		}
-		if (miner.target() != null) {
-			Gizmos.cuboid(new AABB(miner.target().pos()).inflate(0.01), GizmoStyle.strokeAndFill(color, 2, color & 0x40FFFFFF));
+		if (miner.mark() != null) {
+			Gizmos.cuboid(new AABB(miner.mark()).inflate(0.01), GizmoStyle.strokeAndFill(color, 2, color & 0x40FFFFFF));
 		}
 		if (miner.running() && miner.route() != null) {
 			List<BlockPos> corners = miner.route().corners();
@@ -75,6 +78,9 @@ public final class Overlay {
 			Vec3 next = Vec3.atBottomCenterOf(step.pos()).add(0, 0.1, 0);
 			Gizmos.line(last, next, color, 2);
 			last = next;
+		}
+		if (miner.guiding() && miner.walker().active()) {
+			Gizmos.cuboid(AABB.ofSize(last, 0.9, 0.1, 0.9), GizmoStyle.strokeAndFill(color, 2, color & 0x40FFFFFF)).setAlwaysOnTop();
 		}
 	}
 }

@@ -209,6 +209,8 @@ public final class Config {
 	}
 
 	// ---- Mining ----
+	public static final Bool GUIDE = add("Mining", new Bool("guide", "Guide only", false,
+			"Only show the route and the next block. You do all the mining, walking and placing, the mod presses nothing. A change counts from the next start."));
 	public static final Choice<ToolMode> TOOL_MODE = add("Mining", new Choice<>("tool_mode", "Tool mode", ToolMode.AREA_3X3,
 			"3x3 tool: break one block and let the server or item clear the other eight. Single block: break every block one by one."));
 	public static final Choice<Plane> PLANE = add("Mining", new Choice<>("tool_plane", "3x3 plane", Plane.AUTO,

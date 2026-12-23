@@ -317,6 +317,10 @@ public final class LaneRoute {
 		return layer < layers - 1 ? new Area(scope().min().above(), scope().max()) : scope();
 	}
 
+	public String progress() {
+		return "Layer " + (layer + 1) + " of " + layers + ", lane " + Math.min(lane + 1, lanes) + " of " + lanes;
+	}
+
 	/** Where the rest of this layer's route turns, for drawing. */
 	public List<BlockPos> corners() {
 		List<BlockPos> out = new ArrayList<>();

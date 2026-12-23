@@ -3,6 +3,7 @@ package dev.areaminer.test;
 import com.mojang.blaze3d.platform.InputConstants;
 import dev.areaminer.AutoAreaMiner;
 import dev.areaminer.Automation;
+import dev.areaminer.action.Placer;
 import dev.areaminer.action.SelectionWand;
 import dev.areaminer.config.Config;
 import dev.areaminer.gui.ClickGui;
@@ -18,6 +19,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.screens.inventory.ContainerScreen;
+import net.minecraft.commands.arguments.EntityAnchorArgument;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.item.Items;
@@ -64,6 +66,14 @@ public final class InGameTest implements FabricClientGameTest {
 				});
 			}
 			scenario("minesInLanesPastBedrock", this::minesInLanesPastBedrock);
+			scenario("guideTouchesNothing", this::guideTouchesNothing);
+			for (Config.Plane kind : new Config.Plane[] {Config.Plane.FACING, Config.Plane.FACE}) {
+				scenario("guideLeadsAPlayerWith" + kind.name(), () -> {
+					FakeServer.kind = kind;
+					guideLeadsAPlayer();
+				});
+			}
+			scenario("guideShowsWhereToBridge", this::guideShowsWhereToBridge);
 			scenario("pit", () -> pit(0, -4, 3, -3, 3));
 			scenario("pitWithLag", () -> pit(4, -5, 4, -4, 4));
 			scenario("smallPit", () -> pit(0, -2, 1, -2, 1));
@@ -510,6 +520,125 @@ public final class InGameTest implements FabricClientGameTest {
 		// Without a placed block, up to three can only be hit together with the ground under the area.
 		check(left >= 0 && left <= (withBlocks ? 0 : 3), left + " left, " + miner.status());
 		reported(left);
+	}
+
+	/** Everything that would make the miner act is switched on, and still nothing may happen. */
+	private void guideTouchesNothing() {
+		command("fill -4 " + Y + " -3 3 " + (Y + 5) + " 3 deepslate");
+		command("tp @a -3.5 " + (Y + 6) + " -2.5 0 20");
+		give("netherite_pickaxe", "cooked_beef 8", "deepslate 2");
+		hunger(4);
+		select(-4, Y, -3, 3, Y + 5, 3);
+		Config.USE_HOME.set(true);
+		Config.SHOP.set(true);
+		Config.WANTED.setText("deepslate=64");
+		Config.GUIDE.set(true);
+		context.waitTicks(10);
+		Vec3 before = context.computeOnClient(mc -> mc.player.position());
+		start();
+		Config.GUIDE.set(false); // a switch in the menu must not take over the player
+		for (int i = 0; i < 100; i++) {
+			context.waitTick();
+			context.runOnClient(mc -> {
+				check(miner.guiding() && miner.route() != null, "shows what to do, " + miner.status());
+				check(mc.player.position().equals(before) && mc.player.getYRot() == 0 && mc.player.getXRot() == 20, "moved the player");
+				check(mc.screen == null && mc.player.getInventory().getSelectedSlot() == 0 && !mc.player.isUsingItem(), "touched the inventory");
+				for (var key : List.of(mc.options.keyUp, mc.options.keyDown, mc.options.keyLeft, mc.options.keyRight, mc.options.keyJump, mc.options.keyShift,
+						mc.options.keySprint, mc.options.keyAttack, mc.options.keyUse)) {
+					check(!key.isDown(), "pressed " + key.getName());
+				}
+			});
+		}
+		context.takeScreenshot("guide");
+		check(miner.mark() != null || miner.walker().active(), "shows what to do, " + miner.status());
+		command("tp @a 12.5 " + Y + " 0.5");
+		context.waitFor(mc -> miner.status().equals("Paused: Go back to your selection"));
+		command("tp @a 0.5 " + (Y + 6) + " 0.5");
+		context.waitFor(mc -> !miner.status().startsWith("Paused"));
+		command("clear @a netherite_pickaxe");
+		context.waitFor(mc -> miner.status().equals("Paused: Tool missing or worn out"));
+		check(FakeServer.HITS.isEmpty() && FakeServer.COMMANDS.isEmpty() && miner.running(), "did something: " + FakeServer.HITS + FakeServer.COMMANDS);
+	}
+
+	private void guideShowsWhereToBridge() {
+		command("fill -14 " + (Y - 1) + " 2 14 " + (Y - 1) + " 4 air");
+		command("fill -1 " + Y + " 9 1 " + (Y + 1) + " 9 deepslate");
+		give("netherite_pickaxe[enchantments={efficiency:5}]", "deepslate 32");
+		Config.GUIDE.set(true);
+		select(-9, Y, -9, 9, Y + 2, 9);
+		context.waitTicks(10);
+		List<String> told = doWhatItSays();
+		unhurt();
+		check(told.contains("Walk along the line, place a block at the mark"), "shows the gap");
+		check(count(Blocks.DEEPSLATE, 9, Y, Y + 1) == 0, "the far wall is mined, " + miner.status());
+		check(count(Blocks.DEEPSLATE, 9, Y - 1, Y - 1) == 3, "the bridge is three blocks long and stays");
+	}
+
+	private void guideLeadsAPlayer() {
+		command("fill -8 " + (Y - 1) + " -8 8 " + (Y + 5) + " 8 deepslate");
+		command("tp @a -3.5 " + (Y + 6) + " -2.5 0 0");
+		give("netherite_pickaxe[enchantments={efficiency:5}]", "cobblestone 32");
+		Config.SUPPORT.set(Config.Support.COBBLESTONE);
+		Config.GUIDE.set(true);
+		select(-4, Y, -3, 3, Y + 5, 3);
+		context.waitTicks(10);
+		List<String> told = doWhatItSays();
+		stayedInside();
+		unhurt();
+		int left = count(Blocks.DEEPSLATE, 8, Y - 1, Y + 5) - 17 * 17 * 7 + 8 * 7 * 6;
+		reported(left);
+		check(left == 0, left + " left, " + miner.status());
+		check(told.contains("Place a block at the mark"), "opens the next layer with a block");
+	}
+
+	/** The test is the player here: it does what the guide says, with a real mouse. */
+	private List<String> doWhatItSays() {
+		List<String> told = new ArrayList<>();
+		start();
+		for (int i = 0; i < 600 && miner.running(); i++) {
+			String now = context.computeOnClient(mc -> miner.status());
+			if (told.isEmpty() || !told.getLast().equals(now)) {
+				told.add(now);
+			}
+			BlockPos mark = context.computeOnClient(mc -> miner.mark());
+			if (now.startsWith("Walk along")) {
+				command("setblock " + mark.getX() + " " + mark.getY() + " " + mark.getZ() + " deepslate");
+				context.waitTicks(3);
+				check(!mark.equals(context.computeOnClient(mc -> miner.mark())), "sees the block in the gap at " + mark);
+			} else if (mark != null) {
+				boolean mine = now.startsWith("Mine");
+				context.runOnClient(mc -> {
+					mc.player.getInventory().setSelectedSlot(mine ? 0 : 1);
+					mc.player.lookAt(EntityAnchorArgument.Anchor.EYES, mine ? miner.target().point() : new Placer(null, null).findFace(mc.player, mark).getLocation());
+				});
+				context.waitTicks(2);
+				if (mine) {
+					context.getInput().holdMouse(0);
+					for (int t = 0; t < 60 && mark.equals(context.computeOnClient(mc -> miner.mark())); t++) {
+						context.waitTick();
+					}
+					context.getInput().releaseMouse(0);
+				} else {
+					context.getInput().pressMouse(1);
+					context.waitTicks(5);
+				}
+				check(!mark.equals(context.computeOnClient(mc -> miner.mark())) || mine != miner.status().startsWith("Mine"), "goes on after " + now + " at " + mark);
+			} else if (now.startsWith("Walk")) {
+				BlockPos to = context.computeOnClient(mc -> miner.walker().remaining().getLast().pos());
+				// Not in the middle, like anybody
+				command("tp @a " + (to.getX() + 0.7) + " " + to.getY() + " " + (to.getZ() + 0.35));
+				context.waitTicks(5);
+			} else {
+				context.waitTicks(2);
+			}
+			if (i == 20) {
+				context.takeScreenshot("guide-mining");
+			}
+		}
+		context.waitTicks(10);
+		System.out.println("Told " + told.size() + " times: " + told);
+		check(!miner.running(), "the guide never ended, " + miner.status());
+		return told;
 	}
 
 	/** The snake of the drawing: up to row 6, across, down to row 2, across. Lanes are in the middle of what they clear. The next layer goes back the same way. */

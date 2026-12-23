@@ -52,6 +52,11 @@ public final class Placer {
 		return placed.contains(pos);
 	}
 
+	/** Counts the block there as one of our supports, for when the player places it. */
+	public void own(BlockPos pos) {
+		placed.add(pos.immutable());
+	}
+
 	public void reset() {
 		placed.clear();
 		current = null;

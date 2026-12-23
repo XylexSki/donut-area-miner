@@ -75,6 +75,12 @@ public final class Automation {
 	private final Shop shop = new Shop();
 
 	private boolean running;
+	/** Only shows what to do. The player does it. */
+	private boolean guiding;
+	/** Where the player stood when the guide last looked for a way. */
+	private BlockPos from;
+	/** Where the drawn way still needs a block to walk on. */
+	private BlockPos gap;
 	private String status = "";
 	private ClientLevel level;
 	private Area area;
@@ -118,8 +124,16 @@ public final class Automation {
 		return running;
 	}
 
+	public boolean guiding() {
+		return running && guiding;
+	}
+
 	public String status() {
-		return status;
+		if (!guiding() || status.startsWith("Paused")) {
+			return status;
+		}
+		return target != null ? "Mine the marked block" : seal != null ? "Place a block at the mark"
+				: gap != null ? "Walk along the line, place a block at the mark" : walker.active() ? "Walk to the end of the line" : "Looking for the next block";
 	}
 
 	public String shopNote() {
@@ -134,8 +148,17 @@ public final class Automation {
 		return target;
 	}
 
+	/** The block to mine or the place for a block, or null. */
+	public BlockPos mark() {
+		return target != null ? target.pos() : seal != null ? seal : gap;
+	}
+
 	public LaneRoute route() {
-		return Config.PATTERN.get() == Config.Pattern.LANES && Config.MOVE.get() ? route : null;
+		return lanes() ? route : null;
+	}
+
+	private boolean lanes() {
+		return guiding || Config.PATTERN.get() == Config.Pattern.LANES && Config.MOVE.get();
 	}
 
 	public Walker walker() {
@@ -176,7 +199,8 @@ public final class Automation {
 			tell(mc, "Hold your mining tool first");
 			return;
 		}
-		if (selected.size(Direction.Axis.Y) == 1 && feet.getY() > selected.max().getY() && Config.PATTERN.get() == Config.Pattern.LANES && Config.MOVE.get()) {
+		guiding = Config.GUIDE.get();
+		if (selected.size(Direction.Axis.Y) == 1 && feet.getY() > selected.max().getY() && lanes()) {
 			// Blocks below the surface cannot be clicked, so a flat selection stands for a full layer.
 			selected = new Area(selected.min().below(Config.FLAT_DEPTH.asInt() - 1), selected.max());
 			if (selected.blocks() > Selection.MAX_BLOCKS) {
@@ -206,7 +230,7 @@ public final class Automation {
 		camera.takePlayerMoved();
 		forgetPlan();
 		setStatus("Starting");
-		tell(mc, "On");
+		tell(mc, guiding ? "Guide on, you do the mining" : "On");
 	}
 
 	/** @param alert true when the mod stopped by itself, which also goes to the webhook */
@@ -230,7 +254,7 @@ public final class Automation {
 	}
 
 	public void frame(Minecraft mc, float partialTick) {
-		if (running && mc.player != null && mc.screen == null) {
+		if (running && !guiding && mc.player != null && mc.screen == null) {
 			camera.frame(mc.player, partialTick);
 		}
 	}
@@ -244,6 +268,15 @@ public final class Automation {
 			return;
 		}
 		ticks++;
+		if (Setting.revision != revision) {
+			revision = Setting.revision;
+			resetPlanes();
+			forgetPlan();
+		}
+		if (guiding) {
+			guide(mc, mc.player);
+			return;
+		}
 		camera.beginTick(mc.player);
 		try {
 			run(mc, mc.player);
@@ -258,11 +291,6 @@ public final class Automation {
 		boolean ownMenu = mover.busy() || shop.busy();
 		screenCooldown = mc.screen != null ? 2 : Math.max(0, screenCooldown - 1);
 		placer.tickCooldown();
-		if (Setting.revision != revision) {
-			revision = Setting.revision;
-			resetPlanes();
-			forgetPlan();
-		}
 		boolean turned = camera.takePlayerMoved();
 		if (mc.screen == null && (turned || Keys.playerInput(mc))) {
 			lastInput = now;
@@ -328,6 +356,24 @@ public final class Automation {
 		work(mc, player, feet);
 	}
 
+	/** Finds out what comes next. Nothing on this way presses a key, turns the camera, moves an item or sends a command. */
+	private void guide(Minecraft mc, LocalPlayer player) {
+		if (!player.isAlive()) {
+			stop(mc, "You died", true);
+			return;
+		}
+		gap = null;
+		BlockPos feet = Walker.feet(player);
+		int tool = findTool(player.getInventory());
+		if (tool < 0 || !area.inflate(PathSearch.MARGIN + 1).contains(feet)) {
+			setStatus("Paused: " + (tool < 0 ? "Tool missing or worn out" : "Go back to your selection"));
+			forgetPlan();
+			return;
+		}
+		toolSlot = tool;
+		work(mc, player, feet);
+	}
+
 	private void work(Minecraft mc, LocalPlayer player, BlockPos feet) {
 		Grid world = new WorldGrid(level, player.getInventory().getItem(toolSlot), this::leaveAlone);
 		if (hit != null && TargetSelector.learn(world, planes, hit)) {
@@ -338,7 +384,7 @@ public final class Automation {
 		if (target != null) {
 			// The one own block we ever hit is the one placed to open the next layer.
 			Cell cell = world.at(target.pos());
-			if (placer.isOwn(target.pos()) ? cell.passable() : cell != Cell.MINE) {
+			if (guiding ? !cell.floor() : placer.isOwn(target.pos()) ? cell.passable() : cell != Cell.MINE) {
 				finishBreak(mc, world, target.pos());
 			}
 		}
@@ -353,18 +399,26 @@ public final class Automation {
 			settle--;
 			return;
 		}
-		if (seal != null) {
+		if (seal != null && !guiding) {
 			sealFluid(mc, grid);
 			return;
+		}
+		if (seal != null) {
+			// Asking again would count as another try, so wait for the player.
+			if (!world.at(seal).floor() && Placer.hasSupport(player.getInventory()) && player.getEyePosition().closerThan(Vec3.atCenterOf(seal), reach)) {
+				return;
+			}
+			seal = null;
 		}
 		if (pending.containsKey(feet.below())) {
 			return; // about to fall
 		}
 		LaneRoute.Move move = null;
 		// Sneaking at an edge lowers the eyes. Plan for standing, or what is seen from there is lost again on getting up.
-		Vec3 eye = player.position().add(0, player.getEyeHeight(Pose.STANDING), 0);
+		// Players do not stand exactly in the middle. The path search expects that, so the guide does too.
+		Vec3 eye = (guiding ? Vec3.atBottomCenterOf(feet) : player.position()).add(0, player.getEyeHeight(Pose.STANDING), 0);
 		if (player.onGround()) {
-			if (Config.USE_HOME.get() && (lanes == null || feet.getY() == scope.min().getY()) && !PathSearch.dangerous(grid, feet, Math.max(1, Config.HAZARD.asInt()))) {
+			if (!guiding && Config.USE_HOME.get() && (lanes == null || feet.getY() == scope.min().getY()) && !PathSearch.dangerous(grid, feet, Math.max(1, Config.HAZARD.asInt()))) {
 				home.checkpoint(mc, feet);
 			}
 			if (target != null) {
@@ -377,6 +431,10 @@ public final class Automation {
 				boolean canPlace = Config.TOOL_MODE.get() == Config.ToolMode.AREA_3X3 && Placer.hasSupport(player.getInventory());
 				move = patch != null ? patch.next(selector, eye, feet) : lanes == null ? null : lanes.next(selector, world, eye, feet, canPlace);
 				target = move != null ? move.target() : selector.select(eye, feet, Direction.getApproximateNearest(player.getViewVector(1)), scope);
+				if (guiding && move == null && target == null) {
+					// The player may look anywhere. This is how the search looks at it.
+					target = selector.select(eye, feet, Direction.NORTH, scope);
+				}
 				targetStatus = move != null ? move.status() : "Mining";
 				pace = move != null ? move.pos() : feet;
 				aimTicks = 0;
@@ -385,7 +443,11 @@ public final class Automation {
 			if (target != null) {
 				walker.cancel();
 				search = null;
-				mine(mc, player, selector, feet);
+				if (guiding) {
+					watch(mc, player, selector);
+				} else {
+					mine(mc, player, selector, feet);
+				}
 				return;
 			}
 			seal = Config.SEAL.get() && Placer.hasSupport(player.getInventory()) ? findSeal(player, grid, reach) : null;
@@ -396,11 +458,17 @@ public final class Automation {
 				return;
 			}
 		}
-		if (!Config.MOVE.get()) {
+		if (!guiding && !Config.MOVE.get()) {
 			stop(mc, "Nothing left in reach", true);
 			return;
 		}
 		walk(mc, player, grid, selector, feet, lanes, move, scope);
+	}
+
+	/** Notes how the player hits the target, to learn what kind of tool it is. */
+	private void watch(Minecraft mc, LocalPlayer player, TargetSelector selector) {
+		hit = mc.hitResult instanceof BlockHitResult seen && seen.getType() == HitResult.Type.BLOCK && seen.getBlockPos().equals(target.pos())
+				? selector.hit(player.getViewVector(1), new Target(target.pos(), seen.getDirection(), seen.getLocation())) : null;
 	}
 
 	/** Holds the attack key for as long as the crosshair is on a block that may be hit, and keeps walking along the lane meanwhile. */
@@ -504,7 +572,21 @@ public final class Automation {
 	 * @param scope where to look for that block
 	 */
 	private void walk(Minecraft mc, LocalPlayer player, Grid grid, TargetSelector selector, BlockPos feet, LaneRoute lanes, LaneRoute.Move move, Area scope) {
+		// Leaning over an edge to place a block is not a step.
+		if (guiding && !feet.equals(from) && (from == null || grid.at(feet.below()).floor())) {
+			from = feet;
+			search = null;
+			walker.cancel();
+		}
 		if (walker.active()) {
+			if (guiding) {
+				// The line is drawn, walking it is up to the player.
+				gap = walker.remaining().stream().map(PathSearch.Step::place).filter(pos -> pos != null && !grid.at(pos).floor()).findFirst().orElse(null);
+				if (gap != null) {
+					placer.own(gap);
+				}
+				return;
+			}
 			if (lanes == null) {
 				setStatus("Walking");
 			}
@@ -655,7 +737,7 @@ public final class Automation {
 		if (usable(inventory.getItem(toolSlot))) {
 			return toolSlot;
 		}
-		if (Config.SWAP_TOOL.get()) {
+		if (guiding || Config.SWAP_TOOL.get()) {
 			for (int i = 0; i < Inventory.INVENTORY_SIZE; i++) {
 				if (usable(inventory.getItem(i))) {
 					return i;
