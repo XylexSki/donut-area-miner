@@ -24,6 +24,8 @@ public final class Walker {
 	private static final double SWAY = 0.15;
 	/** So close to the end the view is already on what comes next, and the player steps sideways or back instead of turning around. */
 	private static final double SIDESTEP = 2;
+	/** Blocks straight ahead from which on it is worth running. */
+	private static final double RUN = 4;
 	/** How hard to steer back to the middle. Tuned together with SWAY to stay within 0.35 blocks. */
 	private static final double PULL = 3;
 	/** How far the current speed carries during a one-block fall, as a number of ticks at that speed. */
@@ -185,8 +187,11 @@ public final class Walker {
 			restPitch = pitch;
 		}
 		camera.aim(player, restYaw + drift, restPitch + nod);
-		if (Math.abs(press(mc, player, heading, sidestep(delta))) >= 112.5) {
+		float turn = Math.abs(press(mc, player, heading, sidestep(delta)));
+		if (turn >= 112.5) {
 			stuck = Math.max(0, stuck - 1); // still turning
+		} else if (turn < 22.5 && delta.horizontalDistance() > RUN) {
+			Keys.hold(mc.options.keySprint);
 		}
 	}
 

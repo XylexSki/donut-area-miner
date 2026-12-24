@@ -6,7 +6,7 @@ A client-side Fabric mod for Minecraft 1.21.11. It mines the area you select wit
 
 ## Download
 
-[Download auto-area-miner-1.6.2.zip](https://github.com/XylexSki/donut-area-miner/raw/main/download/auto-area-miner-1.6.2.zip). Unzip it and put the `.jar` in your `mods` folder together with [Fabric API](https://modrinth.com/mod/fabric-api) for 1.21.11, on Fabric Loader 0.19.0 or newer.
+[Download auto-area-miner-1.7.0.zip](https://github.com/XylexSki/donut-area-miner/raw/main/download/auto-area-miner-1.7.0.zip). Unzip it and put the `.jar` in your `mods` folder together with [Fabric API](https://modrinth.com/mod/fabric-api) for 1.21.11, on Fabric Loader 0.19.0 or newer.
 
 ## Build and run
 
@@ -16,7 +16,7 @@ You need JDK 21. Nothing else has to be installed.
 ./gradlew build
 ```
 
-The mod is `build/libs/auto-area-miner-1.6.2.jar`.
+The mod is `build/libs/auto-area-miner-1.7.0.jar`.
 
 To try it in a development client:
 
@@ -76,6 +76,7 @@ With `Mining pattern` on **Lanes** (default) the mod mines like this, from the t
 - **Nothing outside the selection is broken.** A hit is only made if the whole 3x3 fits inside. The one exception is a selection 1 block high, see below.
 - Blocks no such hit can reach get a helper: the mod places a block in the right spot and breaks it. What still cannot be done stays, and the mod says how many blocks are left. Areas less than 3 wide or high inside solid rock are the usual case.
 - Step 3, missing middles and the helper need a `Support` block in your inventory (Deepslate unless you change it) and a 3x3 tool. Without them the mod digs down at the edge and may leave a few blocks.
+- If one hit above or below the hole takes everything that is left there, the mod does that and saves the block.
 - To enter the first layer from above, stand on top of the area. If its side is open, the mod walks in from there.
 - If something that is not mined, like an ore or bedrock, blocks a lane, the mod goes around it, and comes back to the parts it had to pass over as soon as there is a way. What no lane can reach, or what was not loaded yet, is mined nearest first before the next layer.
 - **Selected only the top blocks?** Stand on them and start. The mod goes down and mines a full layer, 3 blocks deep, so 2 blocks below your selection. Set `Flat area depth` to 1 to mine only what you selected. Seen from the side, a selection 1 block high uses the nearest block.
@@ -116,7 +117,7 @@ Every tick does one thing, in this order: safety checks, item moves, shop, home,
 LICENSE
 README.md
 build.gradle
-download/auto-area-miner-1.6.2.zip
+download/auto-area-miner-1.7.0.zip
 gradle.properties
 gradle/wrapper/gradle-wrapper.jar
 gradle/wrapper/gradle-wrapper.properties
@@ -213,6 +214,7 @@ An offer is matched by item type only, so read the enchantments yourself before 
 | Tool mode | 3x3 tool | 3x3 tool, Single block | 3x3 tool: break one block and let the server or item clear the other eight. Single block: break every block one by one. |
 | 3x3 plane | Auto | Auto, Always upright, Block face, Look direction | How your tool lines up its 3x3. Auto: only make hits that stay inside the area for every kind of tool, and find out which one you have. Always upright: a wall across the way you face, even when you hit the floor. Block face: flat on the face you hit. Look direction: across your view, flat when you look down. |
 | 3x3 update wait | 4 | 0 to 20 | Extra ticks the server gets to remove the other blocks of a 3x3 before the mod hits them again. Your ping is added to it. Mining goes on meanwhile. |
+| Click delay | 2 | 0 to 20 | Ticks the crosshair rests on a block before a mouse button goes down, 20 are one second. The left button then stays down from block to block. 0 presses at once. |
 | Mining pattern | Lanes | Lanes, Nearest | Lanes: up one lane and down the next, layer by layer from the top. Nearest: always the closest block. Lanes needs Auto move. |
 | Flat area depth | 3 | 1 to 60 | How deep lanes go when the selection is 1 block high and you start on top of it. 3 is one full layer for a 3x3 tool. 1 mines only what you selected. |
 | Target priority | Nearest | Nearest, Top down, Least turning | Which block comes next once the 3x3 in front of you is clear. With lanes this only applies to blocks the lanes left behind. |

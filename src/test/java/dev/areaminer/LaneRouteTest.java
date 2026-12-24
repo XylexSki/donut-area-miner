@@ -45,7 +45,7 @@ class LaneRouteTest {
 	private int outside;
 	private int early;
 	private int patches;
-	/** Lane hits on another block than the middle one of the 3x3. */
+	/** Lane hits beside the column in the middle of the lane, which take blocks of the next lane along. */
 	private int offMiddle;
 	/** Blocks the lanes did not clear by themselves. */
 	private int leftovers;
@@ -100,7 +100,7 @@ class LaneRouteTest {
 				case PLACE -> grid.set(move.pos().getX(), move.pos().getY(), move.pos().getZ(), Cell.SOLID);
 				case MINE -> {
 					BlockPos off = move.target().pos().subtract(move.pos());
-					offMiddle += !move.status().equals("Mining") || off.getY() == 1 && (off.getX() == 0 || off.getZ() == 0) ? 0 : 1;
+					offMiddle += !move.status().equals("Mining") || off.getX() == 0 || off.getZ() == 0 ? 0 : 1;
 					hit(selector, eye, move.target());
 					route.changed();
 				}
@@ -348,6 +348,18 @@ class LaneRouteTest {
 			assertEquals(0, left());
 			assertEquals(0, outside);
 		}
+	}
+
+	/** Only the top row of a slice is left. One hit on its middle takes it, so no block is placed. */
+	@Test
+	void placesNothingWhenOneHitIsEnough() {
+		rock(3, 9, 3, Cell.OPEN);
+		grid.fill(1, 0, 4, 3, 1, 4, Cell.OPEN);
+		assertEquals(1, play(at(2, -1), Direction.SOUTH));
+		assertFalse(log.contains("Placing a block"), log.toString());
+		assertEquals(9, hits);
+		assertEquals(0, left());
+		assertEquals(0, outside);
 	}
 
 	/** Half of them stand free, half are surrounded by rock. */

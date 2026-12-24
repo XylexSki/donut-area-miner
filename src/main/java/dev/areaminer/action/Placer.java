@@ -42,6 +42,8 @@ public final class Placer {
 	private int ticks;
 	private int clicks;
 	private int cooldown;
+	/** How long the crosshair has been on the face to click. */
+	private int rested;
 
 	public Placer(CameraController camera, InventoryMover mover) {
 		this.camera = camera;
@@ -76,6 +78,7 @@ public final class Placer {
 			current = pos.immutable();
 			ticks = 0;
 			clicks = 0;
+			rested = 0;
 		}
 		if (grid.at(pos).floor()) {
 			current = null;
@@ -114,10 +117,11 @@ public final class Placer {
 		if (camera.aimAt(player, face.getLocation())) {
 			ticks++; // time spent turning does not count
 		}
-		if (cooldown == 0 && (!lean || player.isShiftKeyDown())
-				&& player.pick(player.blockInteractionRange(), 1, false) instanceof BlockHitResult hit
+		boolean onFace = player.pick(player.blockInteractionRange(), 1, false) instanceof BlockHitResult hit
 				&& hit.getType() == HitResult.Type.BLOCK
-				&& hit.getBlockPos().equals(face.getBlockPos()) && hit.getDirection() == face.getDirection()) {
+				&& hit.getBlockPos().equals(face.getBlockPos()) && hit.getDirection() == face.getDirection();
+		rested = onFace ? rested + 1 : 0;
+		if (cooldown == 0 && (!lean || player.isShiftKeyDown()) && rested > Config.CLICK_DELAY.asInt()) {
 			Keys.hold(mc.options.keyUse);
 			clicks++;
 			placed.add(pos.immutable());
@@ -126,10 +130,13 @@ public final class Placer {
 		return Result.WORKING;
 	}
 
-	/** Finds a visible face next to {@code pos} that a block can be placed against. */
+	/** Finds the visible face next to {@code pos} that a block can be placed against with the least turning. */
 	public BlockHitResult findFace(LocalPlayer player, BlockPos pos) {
 		Vec3 eye = player.getEyePosition();
+		Vec3 look = player.getViewVector(1);
 		double reach = player.blockInteractionRange() - 0.1;
+		BlockHitResult best = null;
+		double closest = -2;
 		for (Direction side : Direction.values()) {
 			BlockPos neighbour = pos.relative(side);
 			Direction face = side.getOpposite();
@@ -144,11 +151,16 @@ public final class Placer {
 				Vec3 end = point.add(point.subtract(eye).normalize().scale(0.05));
 				BlockHitResult hit = player.level().clip(new ClipContext(eye, end, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
 				if (hit.getType() == HitResult.Type.BLOCK && hit.getBlockPos().equals(neighbour) && hit.getDirection() == face) {
-					return hit;
+					double inView = point.subtract(eye).normalize().dot(look);
+					if (inView > closest) {
+						best = hit;
+						closest = inView;
+					}
+					break;
 				}
 			}
 		}
-		return null;
+		return best;
 	}
 
 	public static boolean hasSupport(Inventory inventory) {

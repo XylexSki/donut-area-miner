@@ -2,7 +2,7 @@
   "required": true,
   "package": "dev.areaminer.mixin",
   "compatibilityLevel": "JAVA_21",
-  "client": ["GameRendererMixin"],
+  "client": ["GameRendererMixin", "MultiPlayerGameModeAccessor"],
   "injectors": {
     "defaultRequire": 1
   }

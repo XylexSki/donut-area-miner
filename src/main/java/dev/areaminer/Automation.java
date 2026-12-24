@@ -18,6 +18,7 @@ import dev.areaminer.config.Setting;
 import dev.areaminer.mining.MiningPattern;
 import dev.areaminer.mining.Target;
 import dev.areaminer.mining.TargetSelector;
+import dev.areaminer.mixin.MultiPlayerGameModeAccessor;
 import dev.areaminer.nav.LaneRoute;
 import dev.areaminer.nav.Patch;
 import dev.areaminer.nav.PathSearch;
@@ -97,6 +98,8 @@ public final class Automation {
 	private String targetStatus = "Mining";
 	private int aimTicks;
 	private int mineTicks;
+	/** How long the crosshair has been on the target. */
+	private int restTicks;
 	/** Where to walk while mining the target. */
 	private BlockPos pace;
 	private TargetSelector.Hit hit;
@@ -354,7 +357,17 @@ public final class Automation {
 				return;
 			}
 		}
+		boolean down = mc.options.keyAttack.isDown();
 		work(mc, player, feet);
+		if (down && running && seal == null && !walker.active() && harmless(mc, player)) {
+			Keys.hold(mc.options.keyAttack);
+		}
+	}
+
+	/** True when the left button can stay down on the way to the next block, because the game breaks nothing in this tick. */
+	private boolean harmless(Minecraft mc, LocalPlayer player) {
+		return ((MultiPlayerGameModeAccessor) mc.gameMode).getDestroyDelay() > 0
+				|| target != null && player.pick(player.blockInteractionRange(), 1, false).getType() == HitResult.Type.MISS;
 	}
 
 	/** Finds out what comes next. Nothing on this way presses a key, turns the camera, moves an item or sends a command. */
@@ -389,7 +402,7 @@ public final class Automation {
 				finishBreak(mc, world, target.pos());
 			}
 		}
-		pending.values().removeIf(until -> until <= ticks);
+		pending.entrySet().removeIf(block -> block.getValue() <= ticks || world.at(block.getKey()).passable());
 		Grid grid = pending.isEmpty() ? world : pos -> pending.containsKey(pos) ? Cell.OPEN : world.at(pos);
 		double reach = player.blockInteractionRange() - 0.1;
 		LaneRoute lanes = route();
@@ -440,6 +453,7 @@ public final class Automation {
 				pace = move != null ? move.pos() : feet;
 				aimTicks = 0;
 				mineTicks = 0;
+				restTicks = 0;
 			}
 			if (target != null) {
 				walker.cancel();
@@ -484,11 +498,12 @@ public final class Automation {
 				&& planes.stream().allMatch(plane -> MiningPattern.axis(plane, look, target.face()) == MiningPattern.axis(plane, sentLook, target.face()));
 		// Already on it: let the turn finish, but do not start a new one to centre on every block.
 		boolean aimed = onTarget || camera.aimAt(player, target.point());
-		if (onTarget && screenCooldown == 0) {
+		restTicks = onTarget ? restTicks + 1 : 0;
+		if (onTarget && screenCooldown == 0 && (mc.options.keyAttack.isDown() || restTicks > Config.CLICK_DELAY.asInt())) {
 			Keys.hold(mc.options.keyAttack);
 			mineTicks++;
 			hit = selector.hit(look, target);
-		} else if (aimed && (seen == null || !pending.containsKey(seen.getBlockPos()))) {
+		} else if (!onTarget && aimed && (seen == null || !pending.containsKey(seen.getBlockPos()))) {
 			aimTicks++; // looking straight at it, yet something is in the way
 		}
 		if (!pace.equals(feet)) {

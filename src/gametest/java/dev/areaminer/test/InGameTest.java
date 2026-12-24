@@ -34,6 +34,8 @@ public final class InGameTest implements FabricClientGameTest {
 	private final Automation miner = AutoAreaMiner.AUTOMATION;
 	private ClientGameTestContext context;
 	private TestSingleplayerContext world;
+	/** Breaks deepslate in three ticks. */
+	private String pickaxe;
 
 	@Override
 	public void runTest(ClientGameTestContext context) {
@@ -64,6 +66,14 @@ public final class InGameTest implements FabricClientGameTest {
 					FakeServer.kind = kind;
 					minesInLanes(true, false);
 				});
+			}
+			// A held button may break nothing else on the way to the next block, not even with a tool that needs no time.
+			scenario("minesInLanesWithAnInstantTool", () -> {
+				pickaxe = "netherite_pickaxe[enchantments={efficiency:10}]";
+				minesInLanes(true, false);
+			});
+			for (int delay : new int[] {0, 6}) {
+				scenario("holdsTheButtonAfter" + delay, () -> holdsTheButton(delay));
 			}
 			scenario("minesInLanesPastBedrock", this::minesInLanesPastBedrock);
 			for (Config.Plane kind : new Config.Plane[] {Config.Plane.FACING, Config.Plane.FACE, Config.Plane.LOOK}) {
@@ -127,6 +137,7 @@ public final class InGameTest implements FabricClientGameTest {
 			Config.AIM_SPEED.setText("20, 40");
 			AutoAreaMiner.SELECTION.clear();
 		});
+		pickaxe = "netherite_pickaxe[enchantments={efficiency:5}]";
 		FakeServer.area3x3 = true;
 		FakeServer.kind = Config.Plane.FACING;
 		FakeServer.lag = 0;
@@ -480,7 +491,7 @@ public final class InGameTest implements FabricClientGameTest {
 	private void minesInLanes(boolean withBlocks, boolean flat) {
 		command("fill -4 " + Y + " -3 3 " + (Y + 5) + " 3 deepslate");
 		command("tp @a -3.5 " + (Y + 6) + " -2.5 0 0");
-		give("netherite_pickaxe[enchantments={efficiency:5}]", withBlocks ? "deepslate 32" : "stick");
+		give(pickaxe, withBlocks ? "deepslate 32" : "stick");
 		select(-4, flat ? Y + 5 : Y, -3, 3, Y + 5, 3);
 		context.waitTicks(10);
 		List<String> steps = new ArrayList<>();
@@ -532,6 +543,29 @@ public final class InGameTest implements FabricClientGameTest {
 		// Without a placed block, up to three can only be hit together with the ground under the area.
 		check(left >= 0 && left <= (withBlocks ? 0 : 3), left + " left, " + miner.status());
 		reported(left);
+	}
+
+	/** One lane straight ahead: the button goes down once, after the delay, and stays down until the end. */
+	private void holdsTheButton(int delay) {
+		Config.CLICK_DELAY.set((double) delay);
+		command("fill -1 " + Y + " 0 1 " + (Y + 2) + " 5 deepslate");
+		command("tp @a 0.5 " + Y + " -2.5 0 0");
+		give(pickaxe);
+		select(-1, Y, 0, 1, Y + 2, 5);
+		context.waitTicks(10);
+		int[] seen = new int[3]; // ticks before the first press, presses, held in the last tick
+		start();
+		context.waitFor(mc -> {
+			int held = mc.options.keyAttack.isDown() ? 1 : 0;
+			seen[0] += miner.status().equals("Mining") && seen[1] + held == 0 ? 1 : 0;
+			seen[1] += held > seen[2] ? 1 : 0;
+			seen[2] = held;
+			return !miner.running();
+		}, 30 * 20);
+		System.out.println(hits() + ", pressed " + seen[1] + " times, first after " + seen[0] + " ticks");
+		check(FakeServer.HITS.size() == 6 && count(Blocks.DEEPSLATE, 6, Y, Y + 2) == 0, "one hit for each slice, " + miner.status());
+		check(seen[1] == 1, "pressed " + seen[1] + " times");
+		check(seen[0] >= delay && seen[0] <= delay + 2, "pressed after " + seen[0] + " ticks");
 	}
 
 	/** Six wide and nine long, entered from its open side. The middle block of three slices is gone, once two in a row. */

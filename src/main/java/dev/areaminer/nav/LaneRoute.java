@@ -216,6 +216,7 @@ public final class LaneRoute {
 
 	/**
 	 * Hitting any other block of the slice would take blocks of the next lane along, which then has no middle either. So put one there and break it.
+	 * A hit above or below the middle stays in the lane too, so that comes first when it is enough.
 	 * @return null when that is not needed or not possible
 	 */
 	private Move fill(TargetSelector selector, Vec3 eye, BlockPos feet, Stop stop, BlockPos middle, Move onward) {
@@ -230,6 +231,13 @@ public final class LaneRoute {
 			return target == null ? null : new Move(Kind.MINE, stop.feet, target, null, "Breaking the placed block");
 		}
 		Target target = new Target(middle, stop.facing.getOpposite(), Vec3.atCenterOf(middle).relative(stop.facing, -0.5));
+		for (int up : new int[] {1, -1}) {
+			BlockPos pos = middle.above(up);
+			Target direct = stop.slice.contains(pos) && grid.at(pos) == Cell.MINE ? allowed(selector, eye, feet, pos, stop.facing) : null;
+			if (direct != null && finishes(selector, direct.point().subtract(eye), direct, stop.slice)) {
+				return new Move(Kind.MINE, stop.feet, direct, null, "Mining");
+			}
+		}
 		int distance = distance(stop, feet);
 		if (distance < 0 || !selector.safe(target.point().subtract(eye), feet, target)) {
 			return null;
@@ -239,6 +247,12 @@ public final class LaneRoute {
 			return new Move(Kind.PLACE, middle, null, null, "Placing a block");
 		}
 		return distance > 0 && standable(grid, stop.feet) ? onward : null;
+	}
+
+	/** True when this one hit takes all that is left of the slice, whichever kind of tool it is. */
+	private static boolean finishes(TargetSelector selector, Vec3 look, Target target, Area slice) {
+		Set<BlockPos> breaks = selector.breaks(look, target);
+		return breaks.size() == TOOL * TOOL && BlockPos.betweenClosedStream(slice.min(), slice.max()).allMatch(pos -> selector.grid().at(pos) != Cell.MINE || breaks.contains(pos));
 	}
 
 	/** True when the player sees a block next to {@code pos} to place another one against. */

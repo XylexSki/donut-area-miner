@@ -218,6 +218,8 @@ public final class Config {
 					+ "Always upright: a wall across the way you face, even when you hit the floor. Block face: flat on the face you hit. Look direction: across your view, flat when you look down."));
 	public static final Num SETTLE = add("Mining", new Num("settle_ticks", "3x3 update wait", 4, 0, 20, 1,
 			"Extra ticks the server gets to remove the other blocks of a 3x3 before the mod hits them again. Your ping is added to it. Mining goes on meanwhile."));
+	public static final Num CLICK_DELAY = add("Mining", new Num("click_delay", "Click delay", 2, 0, 20, 1,
+			"Ticks the crosshair rests on a block before a mouse button goes down, 20 are one second. The left button then stays down from block to block. 0 presses at once."));
 	public static final Choice<Pattern> PATTERN = add("Mining", new Choice<>("pattern", "Mining pattern", Pattern.LANES,
 			"Lanes: up one lane and down the next, layer by layer from the top. Nearest: always the closest block. Lanes needs Auto move."));
 	public static final Num FLAT_DEPTH = add("Mining", new Num("flat_depth", "Flat area depth", 3, 1, 60, 1,
